@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 
 /** Loopback-only bridge. All device actions share the Unix/MCP execution boundary. */
 public final class CodexDeviceHttp {
+    static final int PORT = 3091;
     public interface Handler { JSONObject call(String op,JSONObject args) throws Exception; }
     private static final String OPERATIONS="device_command install_apk package_info sensor_list sensor_read location flashlight clipboard_read clipboard_write file_list file_read file_export interaction_notify interaction_toast interaction_vibrate interaction_ask interaction_answer interaction_share interaction_open status request_access sms_status sms_search sms_read";
     private static String token;
@@ -34,7 +35,7 @@ public final class CodexDeviceHttp {
     public static synchronized void start(Context c,Handler handler)throws Exception{
         if(started)return;
         String secret=token(c);
-        ServerSocket server=new ServerSocket();server.setReuseAddress(false);server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),3090),8);
+        ServerSocket server=new ServerSocket();server.setReuseAddress(false);server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),PORT),8);
         ThreadPoolExecutor workers=new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"Codex-device-http");t.setDaemon(true);return t;});
         Thread accept=new Thread(()->{
             while(!server.isClosed())try{

@@ -58,10 +58,10 @@ def main():
             report["checks"][key] = {"status": "unavailable", "reason": str(exc)}
 
     def private(path):
-        return base64.b64decode(shell("run-as", "com.ai.codex", "base64", path))
+        return base64.b64decode(shell("run-as", "com.ai.ncode", "base64", path))
 
     def processes():
-        app_uid = int(text("run-as", "com.ai.codex", "id", "-u"))
+        app_uid = int(text("run-as", "com.ai.ncode", "id", "-u"))
         rows = text("ps", "-A", "-o", "PID,PPID,UID,NAME").splitlines()
         values = {}
         for row in rows[1:]:
@@ -85,7 +85,7 @@ def main():
                 continue
             for name in ("status", "cgroup", "cpuset"):
                 try:
-                    raw = text("run-as", "com.ai.codex", "cat", f"/proc/{pid}/{name}")
+                    raw = text("run-as", "com.ai.ncode", "cat", f"/proc/{pid}/{name}")
                     item[name] = ({k: v.strip() for line in raw.splitlines() if ":" in line
                                    for k, v in [line.split(":", 1)] if k in fields}
                                   if name == "status" else raw)
@@ -114,7 +114,7 @@ def main():
         return {"configSha256": hashlib.sha256(data).hexdigest(), "features": flags}
 
     def process_start_ticks(pid):
-        raw = text("run-as", "com.ai.codex", "cat", f"/proc/{pid}/stat")
+        raw = text("run-as", "com.ai.ncode", "cat", f"/proc/{pid}/stat")
         # comm can contain whitespace and parentheses; field22 follows the final ')'.
         return int(raw[raw.rfind(")") + 2:].split()[19])
 

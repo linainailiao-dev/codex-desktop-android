@@ -13,10 +13,10 @@ def reader(overrides=None):
         ("getprop", "ro.product.model"): "fixture-model",
         ("getprop", "ro.serialno"): "fixture-serial",
         ("cat", "/proc/sys/kernel/random/boot_id"): "fixture-boot",
-        ("run-as", "com.ai.codex", "id", "-u"): "10412",
-        ("ps", "-A", "-o", "UID,PID,PPID,NAME"): "UID PID PPID NAME\n0 1 0 init\n10412 50 1 com.ai.codex\n",
+        ("run-as", "com.ai.ncode", "id", "-u"): "10412",
+        ("ps", "-A", "-o", "UID,PID,PPID,NAME"): "UID PID PPID NAME\n0 1 0 init\n10412 50 1 com.ai.ncode\n",
         ("dumpsys", "activity", "settings"): "  max_phantom_processes=32\n",
-        ("dumpsys", "package", "com.ai.codex"): "versionCode=37 minSdk=30\nversionName=0.2.0-dev\n",
+        ("dumpsys", "package", "com.ai.ncode"): "versionCode=37 minSdk=30\nversionName=0.2.0-dev\n",
     }
     values.update(overrides or {})
     calls = []
@@ -48,7 +48,7 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(result["observedUidProcessCount"], 1)
         self.assertEqual(result["effectiveGlobalPhantomLimit"], 32)
         self.assertIsNone(result["globalPhantomProcessCount"])
-        self.assertEqual([p["name"] for p in result["uidProcesses"]], ["com.ai.codex"])
+        self.assertEqual([p["name"] for p in result["uidProcesses"]], ["com.ai.ncode"])
 
     def test_failed_ps_is_never_zero_processes(self):
         read, _ = reader({("ps", "-A", "-o", "UID,PID,PPID,NAME"): {"code": 1, "text": "denied"}})

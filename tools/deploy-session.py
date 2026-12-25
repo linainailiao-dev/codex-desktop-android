@@ -17,8 +17,8 @@ for name, target in {
     "runtime/guest/codex-session.sh": "usr/local/bin/codex-session",
 }.items():
     data = (root / name).read_bytes().replace(b"\r\n", b"\n")
-    subprocess.run(adb + ["shell", "run-as", "com.ai.codex", "sh", "-c",
+    subprocess.run(adb + ["shell", "run-as", "com.ai.ncode", "sh", "-c",
                          f"'cat > files/debian/{target}'"], input=data, check=True)
-subprocess.run(adb + ["shell", "run-as", "com.ai.codex", "chmod", "700",
+subprocess.run(adb + ["shell", "run-as", "com.ai.ncode", "chmod", "700",
                      "files/debian/usr/local/bin/codex-session"], check=True)
 print("Updated guest integration scripts. Restart Codex to load them.")

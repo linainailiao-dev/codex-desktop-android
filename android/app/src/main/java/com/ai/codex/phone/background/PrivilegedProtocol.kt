@@ -149,7 +149,7 @@ object Proto {
     /** 自动恢复无障碍: grants [APP_PACKAGE] WRITE_SECURE_SETTINGS in [USER]; nothing else is grantable. */
     const val OP_GRANT_SECURE_SETTINGS = "grantSecureSettings"
     const val USER = "user"
-    const val APP_PACKAGE = "com.ai.codex"
+    const val APP_PACKAGE = com.ai.codex.BuildConfig.APPLICATION_ID
 
     const val INJECT_OK = "injectOk"
     /** Gate only, with INJECT_OK false: the failing injection's [ERROR] code. Older cores omit it. */

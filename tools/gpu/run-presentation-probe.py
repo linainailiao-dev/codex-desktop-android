@@ -37,7 +37,7 @@ def main():
         if actual != expected:
             raise RuntimeError("Presentation probe changed during transfer")
         install = f"set -eu; set -C; cat > {private}; chmod 700 {private}"
-        subprocess.run(adb + ["shell", "set -o pipefail; cat " + staging + "/probe | run-as com.ai.codex sh -c " + shlex.quote(install)], check=True)
+        subprocess.run(adb + ["shell", "set -o pipefail; cat " + staging + "/probe | run-as com.ai.ncode sh -c " + shlex.quote(install)], check=True)
         result = subprocess.run([sys.executable, str(ROOT / "tools/device-shell.py"), "--serial", args.serial,
             "/usr/bin/env", "VK_DRIVER_FILES=" + args.prefix + "/share/vulkan/icd.d/freedreno_icd.aarch64.json",
             "LD_LIBRARY_PATH=" + args.prefix + "/lib", "MESA_LOADER_DRIVER_OVERRIDE=zink", "GALLIUM_DRIVER=zink",
@@ -45,7 +45,7 @@ def main():
             "/usr/bin/timeout", "30s", "/tmp/" + name], timeout=45)
         return result.returncode
     finally:
-        subprocess.run(adb + ["shell", "run-as", "com.ai.codex", "rm", "-f", private], check=True)
+        subprocess.run(adb + ["shell", "run-as", "com.ai.ncode", "rm", "-f", private], check=True)
         cleanup = f"set -eu; [ ! -L {staging} ] && [ \"$(readlink -f {staging})\" = {staging} ]; rm -f {staging}/probe; rmdir {staging}"
         subprocess.run(adb + ["shell", cleanup], check=True)
 

@@ -99,7 +99,7 @@ def main():
             "files": [{"source": str(source), "target": remote + "/" + name,
                        "sha256": digest(source), "bytes": source.stat().st_size} for name, source in files.items()],
             "startArguments": ["shell", "am", "start-foreground-service", "-n",
-                               "com.ai.codex/com.ai.codex.install.CombinedPreparationProbeService",
+                               "com.ai.ncode/com.ai.codex.install.CombinedPreparationProbeService",
                                "--es", "fixture", fixture, "--es", "descriptorSha256", descriptor_hash],
             "reportPath": "files/.combined-probes/" + fixture + "/report.json",
             "scope": "debug fixture, inactive real combined preparation; no activation or client launch"}

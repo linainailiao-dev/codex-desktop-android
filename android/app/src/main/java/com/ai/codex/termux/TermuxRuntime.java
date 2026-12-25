@@ -73,6 +73,22 @@ public final class TermuxRuntime {
         projects = new File(context.getFilesDir(), "projects").getCanonicalFile();
     }
 
+    /** The native shortcut never installs, migrates or replaces a desktop user's runtime. */
+    public void requireInstalled() throws Exception {
+        File receipt = new File(context.getFilesDir(), "termux-runtime-installed.json");
+        if (!Files.isRegularFile(receipt.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || receipt.length() > 65536) throw new IOException("Missing Termux installation receipt");
+        JSONObject previous = new JSONObject(Files.readString(receipt.toPath()));
+        String hash = hex(MessageDigest.getInstance("SHA-256").digest(manifestBytes));
+        if (!"codex.termux.installation.v1".equals(previous.optString("schema"))
+                || !"termux".equals(previous.optString("backend"))
+                || !root.equals(previous.optString("root")) || !hash.equals(previous.optString("manifestSha256"))
+                || !Files.isDirectory(codexHome.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(projects.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Embedded environment needs initialization");
+        requirePrograms();
+    }
+
     public synchronized void install() throws Exception {
         File receipt = new File(context.getFilesDir(), "termux-runtime-installed.json");
         String hash = hex(MessageDigest.getInstance("SHA-256").digest(manifestBytes));

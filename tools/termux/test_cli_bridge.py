@@ -19,12 +19,12 @@ class DesktopPathsTest(unittest.TestCase):
         for before, after in (('/home/codex', '/data/app/files/debian/home/codex'),
                               ('/tmp/job', '/data/app/cache/x11/job'),
                               ('/sdcard/中文 空格', '/sdcard/中文 空格'),
-                              ('/data/data/com.ai.codex/files/projects', '/data/data/com.ai.codex/files/projects')):
+                              ('/data/data/com.ai.ncode/files/projects', '/data/data/com.ai.ncode/files/projects')):
             self.assertEqual(after, cli_bridge.physical_cwd(before, env))
         self.assertEqual('/home/codex', cli_bridge.physical_cwd('/home/codex', {}))
 
 
-@unittest.skipUnless(sys.platform == 'linux', 'Android/Linux abstract Unix socket transport')
+@unittest.skipUnless(sys.platform in ('linux', 'android'), 'Android/Linux abstract Unix socket transport')
 class TransportTest(unittest.TestCase):
     def test_binary_streams_stdin_eof_arguments_and_exit_status(self):
         name='codex-termux-test-'+uuid.uuid4().hex

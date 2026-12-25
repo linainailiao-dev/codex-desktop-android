@@ -140,8 +140,8 @@ class BackgroundProbeActivity : Activity() {
 
 /** Private Binder messages, never marshalled into the adb/root byte stream. */
 internal object ProbeActivityContract {
-    const val PACKAGE = "com.ai.codex"
-    const val ACTIVITY = "$PACKAGE.phone.background.BackgroundProbeActivity"
+    const val PACKAGE = com.ai.codex.BuildConfig.APPLICATION_ID
+    const val ACTIVITY = "com.ai.codex.phone.background.BackgroundProbeActivity"
     const val RECEIVER = "receiver"
     const val NONCE = "nonce"
     const val DISPLAY = "display"

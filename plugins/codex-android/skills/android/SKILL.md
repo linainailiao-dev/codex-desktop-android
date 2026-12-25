@@ -20,4 +20,4 @@ description: 使用 Codex 原生设备桥查询 Android 设备、读写共享文
 
 普通 npm、Python、编译器和项目文件操作使用通常的执行工具。设备白名单约束设备桥，不能作为同 UID 代码或已获 Root 的任意程序的操作系统隔离保证。
 
-本机 HTTP 兼容入口是 `127.0.0.1:3090`，Bearer token 位于 `/usr/local/share/codex/android-bridge.json`，`GET /app/help` 返回接口说明，`POST /app/call` 接收 `{op,args}`。优先使用已提供的 MCP 工具。
+本机 HTTP 兼容入口是 `127.0.0.1:3091`，Bearer token 位于 `/usr/local/share/codex/android-bridge.json`，`GET /app/help` 返回接口说明，`POST /app/call` 接收 `{op,args}`。优先使用已提供的 MCP 工具。

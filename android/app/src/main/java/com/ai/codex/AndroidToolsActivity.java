@@ -37,6 +37,7 @@ public final class AndroidToolsActivity extends androidx.appcompat.app.AppCompat
         int pad = (int)(24 * getResources().getDisplayMetrics().density); content.setPadding(pad,pad,pad,pad);
         scroll.addView(content); setContentView(scroll);
         text("Android 工具", 25);
+        button("原生 Codex", () -> startActivity(new Intent(this, com.ai.codex.nativechat.NativeChatActivity.class)));
         String liveStatus = !LiveNotifications.notificationsEnabled(this) ? "通知未允许"
                 : android.os.Build.VERSION.SDK_INT < 36 ? "系统不支持，使用普通通知"
                 : LiveNotifications.canPromote(this) ? "已允许" : "未允许，使用普通通知";
@@ -62,7 +63,7 @@ public final class AndroidToolsActivity extends androidx.appcompat.app.AppCompat
             ContextWork.export(this);
         });
         text("CC Switch 配置目录", 18);
-        text("在 CC Switch 中选择“连接配置目录”，从系统文件选择器进入“Codex → .codex”并授权。切换前请安全退出桌面客户端，保存后重新启动；目录访问不会启动 Linux 桌面。", 16);
+        text("在 CC Switch 中选择“连接配置目录”，从系统文件选择器进入“Codex Native → .codex”并授权。切换前请安全退出 Codex Native，保存后重新启动；目录访问不会启动 Linux 桌面。", 16);
         text("你可以让 Codex 查找消息或操作应用。使用相关功能时，Android 会请求相应权限。", 17);
         text("按你的要求读取的消息和截图会在对话中发送给模型。你可以随时在 Android 设置中撤销权限。", 16);
         button("手机操控（读屏、操作与 Root 后台屏）", () -> startActivity(new Intent(this, com.ai.codex.phone.PhoneSettingsActivity.class)));
@@ -105,7 +106,8 @@ public final class AndroidToolsActivity extends androidx.appcompat.app.AppCompat
         text("设备桥短信入口只读。归档与 RCS 内容以短信提供者实际返回为准。", 16);
         button("管理 Android 权限", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                 .setData(Uri.parse("package:" + getPackageName()))));
-        button("返回 Codex", () -> { startActivity(new Intent(this, CodexActivity.class)); finish(); });
+        button("返回 Codex", () -> { startActivity(new Intent(this,
+                com.ai.codex.nativechat.NativeChatService.currentActivity())); finish(); });
     }
     private static final class ContextWork {
         private static final java.util.concurrent.ExecutorService WORK = java.util.concurrent.Executors.newSingleThreadExecutor();

@@ -40,19 +40,19 @@ def main():
             raise RuntimeError("DMA-BUF probe changed during ADB push")
         installed = True
         command = "set -o pipefail; cat " + shlex.quote(remote)
-        command += " | run-as com.ai.codex sh -c " + shlex.quote(install)
+        command += " | run-as com.ai.ncode sh -c " + shlex.quote(install)
         subprocess.run(adb + ["shell", command], check=True, timeout=30)
-        actual = subprocess.check_output(adb + ["shell", "run-as", "com.ai.codex", "sha256sum", private], text=True).split()[0]
+        actual = subprocess.check_output(adb + ["shell", "run-as", "com.ai.ncode", "sha256sum", private], text=True).split()[0]
         if actual != hashlib.sha256(data).hexdigest():
             raise RuntimeError("DMA-BUF probe changed during transfer")
-        absolute = subprocess.check_output(adb + ["shell", "run-as", "com.ai.codex", "readlink", "-f", private], text=True).strip()
-        if absolute not in ("/data/user/0/com.ai.codex/" + private, "/data/data/com.ai.codex/" + private):
+        absolute = subprocess.check_output(adb + ["shell", "run-as", "com.ai.ncode", "readlink", "-f", private], text=True).strip()
+        if absolute not in ("/data/user/0/com.ai.ncode/" + private, "/data/data/com.ai.ncode/" + private):
             raise RuntimeError("Unexpected app-private executable path")
-        result = subprocess.run(adb + ["shell", "run-as", "com.ai.codex", "/system/bin/linker64", absolute], timeout=30)
+        result = subprocess.run(adb + ["shell", "run-as", "com.ai.ncode", "/system/bin/linker64", absolute], timeout=30)
         return result.returncode
     finally:
         if installed:
-            subprocess.run(adb + ["shell", "run-as", "com.ai.codex", "rm", "-f", private], check=True)
+            subprocess.run(adb + ["shell", "run-as", "com.ai.ncode", "rm", "-f", private], check=True)
         subprocess.run(adb + ["shell", "rm", "-f", remote], check=True, timeout=10)
         subprocess.run(adb + ["shell", "rmdir", staging], check=True, timeout=10)
 

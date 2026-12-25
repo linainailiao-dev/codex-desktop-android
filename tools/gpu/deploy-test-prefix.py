@@ -40,7 +40,7 @@ def main():
     revision_stage = "files/debian/opt/codex-gpu/.stage-" + uuid.uuid4().hex
     command = f"""set -eu
 destination=files/debian/{PREFIX}
-[ ! -L files/debian ] && [ "$(readlink -f files/debian)" = /data/user/0/com.ai.codex/files/debian ]
+[ ! -L files/debian ] && [ "$(readlink -f files/debian)" = /data/user/0/com.ai.ncode/files/debian ]
 [ -d files/debian/opt ] && [ ! -L files/debian/opt ]
 if [ ! -e files/debian/opt/codex-gpu ]; then mkdir files/debian/opt/codex-gpu; fi
 [ ! -L files/debian/opt/codex-gpu ]
@@ -48,7 +48,7 @@ if [ ! -e files/debian/opt/codex-gpu ]; then mkdir files/debian/opt/codex-gpu; f
 stage={revision_stage}
 mkdir -m 700 "$stage"
 cleanup() {{
-    [ ! -L "$stage" ] && [ "$(readlink -f "$stage")" = /data/user/0/com.ai.codex/{revision_stage} ] || return 1
+    [ ! -L "$stage" ] && [ "$(readlink -f "$stage")" = /data/user/0/com.ai.ncode/{revision_stage} ] || return 1
     rm -rf -- "$stage"
 }}
 trap cleanup EXIT
@@ -78,7 +78,7 @@ test -x "$destination/bin/vulkan-clear-probe"
         if digest != expected_digest:
             raise RuntimeError("GPU archive changed during ADB transfer")
         extraction = "set -o pipefail; cat " + shlex.quote(remote)
-        extraction += " | run-as com.ai.codex sh -c " + shlex.quote(command)
+        extraction += " | run-as com.ai.ncode sh -c " + shlex.quote(command)
         subprocess.run(adb + ["shell", extraction], check=True, timeout=120)
     finally:
         # The random, exact directory is validated before nonrecursive cleanup.

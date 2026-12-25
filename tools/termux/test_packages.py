@@ -39,7 +39,7 @@ class RelocationTests(unittest.TestCase):
                                    ('md5sums',b'old\n')])),('data.tar.gz',tar([(name,body)]))])
 
     def test_binary_prefix_and_paths_and_md5_are_updated(self):
-        target='/data/data/com.ai.codex/env'
+        target='/data/data/com.ai.ncode/env'
         raw=packages.transform(self.deb(),target)
         members=dict(packages.ar_members(raw))
         with tarfile.open(fileobj=io.BytesIO(members['data.tar.gz'])) as archive:
@@ -56,7 +56,7 @@ class RelocationTests(unittest.TestCase):
     def test_rejects_outside_root_and_traversal(self):
         for name in ('etc/passwd',packages.ORIGINAL.lstrip('/')+'/../escape'):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                packages.transform(self.deb(name),'/data/data/com.ai.codex/env')
+                packages.transform(self.deb(name),'/data/data/com.ai.ncode/env')
 
     def test_cannot_change_elf_offsets_by_lengthening_prefix(self):
         with self.assertRaises(ValueError): packages.transform(self.deb(),'/longer/prefix')
@@ -64,10 +64,10 @@ class RelocationTests(unittest.TestCase):
     def test_rejects_duplicate_ar_payload(self):
         raw=self.deb()
         bad=packages.ar_archive(list(packages.ar_members(raw))+[('data.tar.gz',b'other')])
-        with self.assertRaises(ValueError): packages.transform(bad,'/data/data/com.ai.codex/env')
+        with self.assertRaises(ValueError): packages.transform(bad,'/data/data/com.ai.ncode/env')
 
     def test_pax_input_becomes_dpkg_compatible_gnu_archives(self):
-        target='/data/data/com.ai.codex/env'
+        target='/data/data/com.ai.ncode/env'
         original=packages.ORIGINAL.lstrip('/')
         name=original+'/usr/share/example/'+('long-name-'*15)+'.txt'
         body=(packages.ORIGINAL+'/usr/lib/example').encode()

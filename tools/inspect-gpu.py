@@ -15,10 +15,10 @@ import urllib.request
 import websockets
 
 async def inspect():
-    endpoint = "http://127.0.0.1:9223/json/version"
+    endpoint = "http://127.0.0.1:19223/json/version"
     with urllib.request.urlopen(endpoint, timeout=3) as response:
         url = json.load(response)["webSocketDebuggerUrl"]
-    if not url.startswith("ws://127.0.0.1:9223/devtools/browser/"):
+    if not url.startswith("ws://127.0.0.1:19223/devtools/browser/"):
         raise RuntimeError("Unexpected local diagnostic endpoint")
     async with websockets.connect(url, open_timeout=4) as websocket:
         await websocket.send(json.dumps({"id": 1, "method": "SystemInfo.getInfo"}))

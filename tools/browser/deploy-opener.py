@@ -19,7 +19,7 @@ def main():
     args=parser.parse_args()
     adb=['adb','-s',args.serial]
     data=Path(__file__).with_name('codex-open.py').read_bytes().replace(b'\r\n',b'\n')
-    previous=subprocess.check_output(adb+['exec-out','run-as','com.ai.codex','cat',TARGET])
+    previous=subprocess.check_output(adb+['exec-out','run-as','com.ai.ncode','cat',TARGET])
     if previous not in (LEGACY,data): raise RuntimeError('Unknown existing URL adapter; review it before replacing')
     digest=lambda value:hashlib.sha256(value).hexdigest()
     if previous==data:
@@ -41,8 +41,8 @@ sync -f {staging}
 mv -f {staging} {TARGET}
 sync -f files/debian/usr/local/bin
 '''
-    subprocess.run(adb+['shell','run-as com.ai.codex sh -c '+shlex.quote(script)],input=data,check=True)
-    actual=subprocess.check_output(adb+['exec-out','run-as','com.ai.codex','cat',TARGET])
+    subprocess.run(adb+['shell','run-as com.ai.ncode sh -c '+shlex.quote(script)],input=data,check=True)
+    actual=subprocess.check_output(adb+['exec-out','run-as','com.ai.ncode','cat',TARGET])
     if actual!=data: raise RuntimeError('Deployed opener differs from source')
     print('Verified URL adapter: '+digest(data))
     print('Previous adapter preserved: '+str(evidence))

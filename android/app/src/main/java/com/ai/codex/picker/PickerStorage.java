@@ -26,8 +26,12 @@ public final class PickerStorage {
     public static PickPaths paths(Context c,boolean shared) throws IOException {
         return new PickPaths(new File(c.getFilesDir(),"projects"),shared?phoneRoot(c):null,embeddedRoot(c));
     }
+    public static String createProject(Context context, String name) throws IOException {
+        PickPaths paths = paths(context, false);
+        return paths.createFolder(paths.local, DocumentImport.checkName(name)).getPath();
+    }
     static File embeddedRoot(Context c) {
-        if(!"com.ai.codex".equals(c.getPackageName()))return null;
+        if(!com.ai.codex.BuildConfig.APPLICATION_ID.equals(c.getPackageName()))return null;
         try {
             File receipt=new File(c.getFilesDir(),"termux-runtime-installed.json");
             if(!receipt.isFile()||receipt.length()>65536)return null;

@@ -23,8 +23,8 @@ import java.net.Socket;
 public final class CodexAudioBridge {
     private static final String TAG = "CodexAudioBridge";
     private static final int SAMPLE_RATE = 44100;
-    private static final int MIC_PORT = 4714;
-    private static final int SPK_PORT = 4715;
+    private static final int MIC_PORT = 14714;
+    private static final int SPK_PORT = 14715;
 
     private final Context context;
     private volatile boolean running;

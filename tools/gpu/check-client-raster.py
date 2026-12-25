@@ -36,13 +36,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(HTML)
 async def main():
-    with urllib.request.urlopen('http://127.0.0.1:9223/json/list',timeout=3) as response:
+    with urllib.request.urlopen('http://127.0.0.1:19223/json/list',timeout=3) as response:
         targets=json.load(response)
     target=next(t for t in targets if t['id']==TARGET)
     original=target['url']
     if target['type']!='page' or original not in ('about:blank','https://example.com/'):
         raise RuntimeError('Target is not a disposable diagnostic tab')
-    if not target['webSocketDebuggerUrl'].startswith('ws://127.0.0.1:9223/devtools/page/'):
+    if not target['webSocketDebuggerUrl'].startswith('ws://127.0.0.1:19223/devtools/page/'):
         raise RuntimeError('Unexpected CDP endpoint')
     server=http.server.HTTPServer(('127.0.0.1',0),Handler)
     threading.Thread(target=server.serve_forever,daemon=True).start()

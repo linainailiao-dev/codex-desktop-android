@@ -21,9 +21,9 @@ def main():
     nonce = uuid.uuid4().hex[:8]
     output = ROOT / "downloads/shared-path-device-20260908" / nonce
     output.mkdir(parents=True, exist_ok=False)
-    base = "/data/user/0/com.ai.codex/files/sp-" + nonce
+    base = "/data/user/0/com.ai.ncode/files/sp-" + nonce
     workspace = base + "/workspace"
-    data_root = "/data/user/0/com.ai.codex"
+    data_root = "/data/user/0/com.ai.ncode"
     qualified = json.loads((ROOT / "downloads/runas-broker-v2/device-reports/run_broker_v2.json").read_text())
     uid = qualified["installation"]["target"]["uid"]
     libraries = qualified["installation"]["target"]["nativeLibraryDir"]
@@ -53,28 +53,28 @@ def main():
         boot = run(["cat", "/proc/sys/kernel/random/boot_id"])
         if run(["sha256sum", python]).split()[0] != qualified["installation"]["nativeLibraries"]["libcodex_python_cli.so"]:
             raise ValueError("Bionic Python input differs")
-        user = run(["run-as", "com.ai.codex", "cat", "files/debian/etc/codex-user"])
-        passwd = run(["run-as", "com.ai.codex", "cat", "files/debian/etc/passwd"])
+        user = run(["run-as", "com.ai.ncode", "cat", "files/debian/etc/codex-user"])
+        passwd = run(["run-as", "com.ai.ncode", "cat", "files/debian/etc/passwd"])
         account = [line.split(":") for line in passwd.splitlines() if line.split(":")[0] == user]
         if len(account) != 1 or len(account[0]) != 7:
             raise ValueError("Ambiguous real GNU identity")
         guest_uid, guest_gid, guest_home = int(account[0][2]), int(account[0][3]), account[0][5]
         source = (ROOT / "tools/runtime/measure-shared-paths.py").read_bytes()
-        run(["run-as", "com.ai.codex", "mkdir", "-m", "700", base])
-        run(["run-as", "com.ai.codex", "mkdir", "-m", "700", workspace])
+        run(["run-as", "com.ai.ncode", "mkdir", "-m", "700", base])
+        run(["run-as", "com.ai.ncode", "mkdir", "-m", "700", workspace])
         package = io.BytesIO()
         with tarfile.open(fileobj=package, mode="w", format=tarfile.GNU_FORMAT) as archive:
             info = tarfile.TarInfo("measure.py")
             info.size, info.mode, info.uid, info.gid = len(source), 0o600, uid, uid
             archive.addfile(info, io.BytesIO(source))
-        run(["run-as", "com.ai.codex", "tar", "-xf", "-", "-C", base], package.getvalue())
-        if run(["run-as", "com.ai.codex", "sha256sum", base + "/measure.py"]).split()[0] != hashlib.sha256(source).hexdigest():
+        run(["run-as", "com.ai.ncode", "tar", "-xf", "-", "-C", base], package.getvalue())
+        if run(["run-as", "com.ai.ncode", "sha256sum", base + "/measure.py"]).split()[0] != hashlib.sha256(source).hexdigest():
             raise ValueError("Transferred instrument differs")
         (output / "measure.py").write_bytes(source)
         arguments = ["--workspace", workspace, "--kernel-uid", str(uid), "--timeout", "30"]
-        native_args = ["run-as", "com.ai.codex", python, "-I", "-S", "-B", "-u", base + "/measure.py", "native", *arguments]
+        native_args = ["run-as", "com.ai.ncode", python, "-I", "-S", "-B", "-u", base + "/measure.py", "native", *arguments]
         temp, shm = data_root + "/cache/x11", data_root + "/cache/shm"
-        controller_args = ["run-as", "com.ai.codex", "/system/bin/env",
+        controller_args = ["run-as", "com.ai.ncode", "/system/bin/env",
             "LD_LIBRARY_PATH=" + data_root + "/files/native:" + libraries,
             "PROOT_LOADER=" + libraries + "/libproot-loader.so",
             "PROOT_LOADER_32=" + libraries + "/libproot-loader32.so", "PROOT_TMP_DIR=" + temp, "TMPDIR=" + temp,

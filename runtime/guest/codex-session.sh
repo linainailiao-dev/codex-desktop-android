@@ -17,7 +17,7 @@ fi
 # UTF-8 is available in the pristine Debian base; Electron selects Simplified Chinese.
 export LANG="${LANG:-C.UTF-8}"
 export LANGUAGE="${LANGUAGE:-zh_CN:zh:en}"
-export CODEX_CDP_PORT=9223
+export CODEX_CDP_PORT=19223
 export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
 mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/state"
 chmod 700 "$XDG_RUNTIME_DIR"
@@ -61,10 +61,10 @@ ime_pid=$!
 xfwm4 --compositor=off > "$HOME/.local/state/codex-wm.log" 2>&1 &
 wm_pid=$!
 # Start user-space PulseAudio server for native microphone and speaker bridging
-export PULSE_SERVER=127.0.0.1:4713
-if [[ -f /usr/local/share/codex/pulseaudio.pa ]]; then
+export PULSE_SERVER=127.0.0.1:14713
+if [[ -f /usr/local/share/codex/pulseaudio-native.pa ]]; then
     pulseaudio -k 2>/dev/null || true
-    pulseaudio -n -F /usr/local/share/codex/pulseaudio.pa --daemonize=true || true
+    pulseaudio -n -F /usr/local/share/codex/pulseaudio-native.pa --daemonize=true || true
 fi
 dialogs_pid=""
 trap 'kill "$ime_pid" "$wm_pid" ${dialogs_pid:+"$dialogs_pid"} 2>/dev/null || true; pulseaudio -k 2>/dev/null || true' EXIT

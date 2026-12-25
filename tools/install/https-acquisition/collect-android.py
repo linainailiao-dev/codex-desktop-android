@@ -60,8 +60,8 @@ SOURCE_NAMES = ('NativeHttpsAcquisitionProbeService.java', 'TrustedHttpsArtifact
 CLASSES = {'Lcom/ai/codex/NativeHttpsAcquisitionProbeService;',
            'Lcom/ai/codex/install/TrustedHttpsArtifact;', 'Lcom/ai/codex/install/AndroidTrustedHttpsArtifact;',
            'Lcom/ai/codex/install/AndroidInactiveClientInstaller;'}
-COMPONENT = 'com.ai.codex/.NativeHttpsAcquisitionProbeService'
-PROCESS = 'com.ai.codex:httpsAcquisitionProbe'
+COMPONENT = 'com.ai.ncode/com.ai.codex.NativeHttpsAcquisitionProbeService'
+PROCESS = 'com.ai.ncode:httpsAcquisitionProbe'
 META_FIELDS = {'identity', 'uid', 'gid', 'mode', 'size', 'links', 'kind'}
 DIRECTORY_STABLE_FIELDS = ('identity', 'uid', 'gid', 'mode', 'kind')
 
@@ -251,7 +251,7 @@ def main():
         source_data[name] = source.read_bytes()
 
     def shell(*command, app=True, allow_absent=False):
-        argv = ['run-as', 'com.ai.codex', *command] if app else list(command)
+        argv = ['run-as', 'com.ai.ncode', *command] if app else list(command)
         result = subprocess.run(adb + ['shell', '-T', shlex.join(argv)], timeout=60, capture_output=True)
         require((result.returncode == 0 or allow_absent and result.returncode == 1 and not result.stdout)
                 and not result.stderr, 'Device read failed: ' + command[0])
@@ -263,7 +263,7 @@ def main():
         return digest
 
     def apk_pin():
-        lines = shell('pm', 'path', 'com.ai.codex', app=False).decode().splitlines()
+        lines = shell('pm', 'path', 'com.ai.ncode', app=False).decode().splitlines()
         require(len(lines) == 1 and re.fullmatch(r'package:/data/app/[A-Za-z0-9_+=.~/-]+/base\.apk', lines[0]),
                 'Expected one Package Manager owned APK')
         path = lines[0][8:]

@@ -44,6 +44,19 @@ public final class CodexStartupLog {
         return limit(joined + (joined.isEmpty() || runtime.isEmpty() ? "" : "\n") + runtime);
     }
 
+    /** A child can write its exception and exit between two polls. Keep it in the
+     * private diagnostic dialog, without putting the transcript in logcat. */
+    public static String withExitTail(String detail, String transcript) {
+        ArrayDeque<String> useful = new ArrayDeque<>();
+        for (String line : sanitize(transcript).split("\n")) {
+            String text = line.trim();
+            if (text.isEmpty() || text.startsWith("{\"status\":")) continue;
+            useful.addLast(line);
+            if (useful.size() > 5) useful.removeFirst();
+        }
+        return useful.isEmpty() ? detail : detail + "\n\n" + String.join("\n", useful);
+    }
+
     /** Called only on the startup worker after this launch has opened runtime.log. */
     public static String readTail(File file) {
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {

@@ -4,7 +4,9 @@
 
 构建从 `version.properties` 读取四段版本号和 versionCode。后端严格使用源码中的 Termux 包锁文件。桌面输入可选择签名索引中的版本或 `latest`；选定版本会先冻结并检查 ASAR 适配。
 
-流水线分别获取原生库基线、Termux 包、Debian、Mesa 和桌面。每个可复用组件有源码配方指纹与文件清单，缓存不匹配时会重新构建。Debian 镜像仅含前端，不依赖后端 Rust 编译。APK 组装时核对原签名、资源绑定与小于 2 GiB 的附件限制。
+流水线分别获取原生库基线、Termux 包、Debian、Mesa 和桌面。每个可复用组件有源码配方指纹与文件清单，缓存不匹配时会重新构建。Debian 镜像仅含前端，不依赖后端 Rust 编译。APK 组装时核对包名、独立签名、资源绑定与小于 2 GiB 的附件限制。
+
+上游原生库按 [native-baseline.json](../config/android/native-baseline.json) 的原版证书校验。新 APK 使用包名 `com.ai.ncode`，输出签名按 [signing-certificate.sha256](../config/android/signing-certificate.sha256) 校验。本次签名的别名为 `ncode`。自建独立版本时只替换输出证书的公开指纹。需要覆盖升级时请保留同一密钥和指纹。
 
 仓库 Actions Secrets 需要 `CODEX_KEYSTORE_BASE64`。如私钥不是默认 debug 参数，还需配置 `CODEX_SIGNING_STORE_PASSWORD`、`CODEX_SIGNING_KEY_PASSWORD`、`CODEX_SIGNING_KEY_ALIAS`。工作流仅在签名步骤落盘私钥，完成后删除；私钥不进入 artifact。
 

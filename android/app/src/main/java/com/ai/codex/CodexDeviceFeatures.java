@@ -58,8 +58,12 @@ public final class CodexDeviceFeatures {
         if (!enabled(c, key)) throw new DeviceCommandPolicy.Blocked("capability_disabled_" + key);
     }
     private static boolean permission(Context c, String p) { return c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+    static boolean foreground() {
+        return com.ai.codex.nativechat.NativeChatActivity.isVisible()
+                || CodexActivity.isVisible() || AndroidToolsActivity.isVisible();
+    }
     private static void requireForeground() {
-        if (!CodexActivity.isVisible() && !AndroidToolsActivity.isVisible())
+        if (!foreground())
             throw new DeviceCommandPolicy.Blocked("foreground_required");
     }
     private static String text(JSONObject args, String key, int limit) throws Exception {
@@ -84,7 +88,7 @@ public final class CodexDeviceFeatures {
             .put("camera",permission(c,Manifest.permission.CAMERA)).put("steps",permission(c,Manifest.permission.ACTIVITY_RECOGNITION))
             .put("requestPackageInstalls",c.getPackageManager().canRequestPackageInstalls())
             .put("notifications",permission(c,Manifest.permission.POST_NOTIFICATIONS)).put("smsRead",permission(c,Manifest.permission.READ_SMS)))
-            .put("foreground", CodexActivity.isVisible() || AndroidToolsActivity.isVisible());
+            .put("foreground", foreground());
     }
     public static void turnOffTorch(Context c){
         try{CameraManager manager=c.getSystemService(CameraManager.class);for(String id:manager.getCameraIdList())if(Boolean.TRUE.equals(manager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE)))manager.setTorchMode(id,false);}catch(Exception ignored){}

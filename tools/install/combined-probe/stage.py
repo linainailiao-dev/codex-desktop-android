@@ -66,14 +66,14 @@ def main():
         print(json.dumps({"fixture": fixture, "validatedLocalInputs": len(observed), "adbOpened": False,
                           "coordinatorSchema": "codex.inactive-preparation.v3" if integration else "codex.inactive-preparation.v2",
                           "startArguments": ["shell", "am", "start-foreground-service", "-n",
-                                             "com.ai.codex/com.ai.codex.install.CombinedPreparationProbeService",
+                                             "com.ai.ncode/com.ai.codex.install.CombinedPreparationProbeService",
                                              "--es", "fixture", fixture, "--es", "descriptorSha256", descriptor_hash],
                           "report": "files/.combined-probes/" + fixture + "/report.json"}, indent=2))
         return
     adb = [args.adb, "-s", args.serial]
 
     def shell(script):
-        return subprocess.run(adb + ["shell", "run-as com.ai.codex sh -c " + shlex.quote(script)],
+        return subprocess.run(adb + ["shell", "run-as com.ai.ncode sh -c " + shlex.quote(script)],
                               check=True, capture_output=True, text=True).stdout.strip()
 
     shell("set -eu; umask 077; "
@@ -97,7 +97,7 @@ def main():
         with Path(item["source"]).open("rb") as source, tempfile.TemporaryFile(dir=args.plan.resolve().parent) as encoded:
             base64.encode(source, encoded)
             encoded.seek(0)
-            subprocess.run(adb + ["shell", "-T", "base64 -d | run-as com.ai.codex sh -c " + shlex.quote(script)],
+            subprocess.run(adb + ["shell", "-T", "base64 -d | run-as com.ai.ncode sh -c " + shlex.quote(script)],
                            stdin=encoded, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         copied = shell(f"sha256sum {partial}").split()[0]
         if copied != expected:
@@ -107,7 +107,7 @@ def main():
         # Construct the command from validated identity, never trust command text
         # embedded in the local staging-plan document.
         subprocess.run(adb + ["shell", "am", "start-foreground-service", "-n",
-            "com.ai.codex/com.ai.codex.install.CombinedPreparationProbeService", "--es", "fixture", fixture,
+            "com.ai.ncode/com.ai.codex.install.CombinedPreparationProbeService", "--es", "fixture", fixture,
             "--es", "descriptorSha256", descriptor_hash], check=True)
     print(json.dumps({"fixture": fixture, "started": args.start,
                       "report": "files/.combined-probes/" + fixture + "/report.json"}, indent=2))

@@ -11,7 +11,7 @@ import android.system.Os;
 import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.util.Log;
-import com.ai.codex.CodexActivity;
+import com.ai.codex.CodexDesktopActivity;
 import com.ai.codex.CodexBackendRuntime;
 import com.ai.codex.RuntimeShutdownGate;
 import com.ai.codex.RuntimeRecoveryPolicy;
@@ -83,6 +83,9 @@ public final class CodexRuntimeService extends Service {
     private boolean destroyed;
     private boolean xReady;
     private int latestStartId;
+    private com.ai.codex.RuntimeLease desktopLease;
+    private java.util.concurrent.CompletableFuture<Void> cleanupExited =
+            java.util.concurrent.CompletableFuture.completedFuture(null);
     private CodexBackendRuntime executorRuntime;
     private com.ai.codex.CodexAudioBridge audioBridge;
     private RuntimeRecoveryStore recoveryStore;
@@ -122,6 +125,21 @@ public final class CodexRuntimeService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         latestStartId = startId;
         startForeground(1, runtimeNotification());
+        // Never enter the same-UID cleanup path if the native client owns
+        // Termux. This also covers sticky restarts and late Stop actions.
+        if (desktopLease == null) {
+            try { desktopLease = com.ai.codex.RuntimeLease.acquire(getFilesDir()); }
+            catch (IOException unavailable) {
+                publishPhase("error", "无法确认本地执行环境状态，请稍后重试。");
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+            if (desktopLease == null) {
+                publishPhase("error", "原生 Codex 正在运行。请先在原生界面安全退出，再重试。");
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+        }
         broadcastPhase();
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
@@ -266,7 +284,7 @@ public final class CodexRuntimeService extends Service {
         }
     }
     private PendingIntent openIntent(String thread) {
-        Intent intent = new Intent(this, CodexActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent intent = new Intent(this, CodexDesktopActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (thread != null) intent.setData(android.net.Uri.parse("codex://conversation/" + thread)).putExtra(EXTRA_THREAD, thread);
         return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
@@ -533,6 +551,8 @@ public final class CodexRuntimeService extends Service {
         long generation = shutdownGeneration;
         // Directory cleanup can involve tens of thousands of files. Keep it
         // off the UI thread, after BOTH lifetime gates, with no new launcher.
+        java.util.concurrent.CompletableFuture<Void> cleanup = new java.util.concurrent.CompletableFuture<>();
+        cleanupExited = cleanup;
         new Thread(() -> {
             boolean reaped = reapOwnedProcesses();
             if (reaped) {
@@ -550,6 +570,9 @@ public final class CodexRuntimeService extends Service {
                     } catch (Exception error) { Log.w("Codex", "Upgrade resource cleanup incomplete", error); }
                 }
             }
+            // An unexpected onDestroy must not release ownership while the
+            // same-UID process scan can still target another frontend's CLI.
+            cleanup.complete(null);
             mainHandler.post(() -> {
                 if (destroyed || generation != shutdownGeneration) return;
                 finishingShutdown = false;
@@ -652,7 +675,7 @@ public final class CodexRuntimeService extends Service {
             if (processUid(entry) != uid) continue;
             String command = readProcessCommand(entry);
             if (command == null) return null; // Cannot prove a helper is gone.
-            if (!command.startsWith("com.ai.codex")) candidates.add(pid);
+            if (!command.startsWith(getPackageName())) candidates.add(pid);
         }
         return candidates;
     }
@@ -711,6 +734,7 @@ public final class CodexRuntimeService extends Service {
         com.ai.codex.install.PhoneVideo video = new com.ai.codex.install.PhoneVideo(this);
         byte[] keyringPassword = null;
         String failureDetail = "Codex 已中断。";
+        String exitTranscript = "";
         Throwable preparationFailure = null;
         boolean normalClientExit = false;
         try {
@@ -762,7 +786,7 @@ public final class CodexRuntimeService extends Service {
                     if (stopping || destroyed) throw new InterruptedException("Workspace stopped");
                     if (!xReady) {
                         CmdEntryPoint.ctx = this;
-                        new CmdEntryPoint(new String[]{":2", "-nolisten", "tcp"});
+                        new CmdEntryPoint(new String[]{":3", "-nolisten", "tcp"});
                         xReady = true;
                     }
                     xStarted.complete(null);
@@ -805,7 +829,7 @@ public final class CodexRuntimeService extends Service {
             args.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=" + backend.home(), "USER=" + identity.user, "LOGNAME=" + identity.user,
                 "LANG=C.UTF-8", "TZ=" + java.util.TimeZone.getDefault().getID(),
                 "PATH=/usr/local/bin:/usr/bin:/bin",
-                "DISPLAY=:2", "CODEX_IME_UID=" + android.os.Process.myUid(),
+                "DISPLAY=:3", "CODEX_IME_UID=" + android.os.Process.myUid(),
                 "CODEX_URL_UID=" + android.os.Process.myUid(),
                 "CODEX_DISPLAY_STATE=/run/codex-display/layout.json",
                 "CODEX_SCALE=" + (getResources().getInteger(com.ai.codex.R.integer.codex_desktop_scale_percent) / 100f),
@@ -890,8 +914,10 @@ public final class CodexRuntimeService extends Service {
                 if (clientReady.isDone()) break;
                 if (remainingMs <= 0)
                     throw new IOException("Codex 窗口未能在 " + WINDOW_TIMEOUT_SECONDS + " 秒内显示。请在 Android 工具中导出日志；也可选择兼容模式后重新启动。");
-                if (started.waitFor(Math.min(1000L, remainingMs), java.util.concurrent.TimeUnit.MILLISECONDS))
-                    throw new IOException("Codex 在窗口打开前已退出（代码 " + started.exitValue() + ").");
+                if (started.waitFor(Math.min(1000L, remainingMs), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    exitTranscript = com.ai.codex.CodexStartupLog.readTail(runtimeLog);
+                    throw new IOException("Codex 在窗口打开前已退出（代码 " + started.exitValue() + "）。");
+                }
             }
             int exit = started.waitFor();
             Log.i("Codex", "Linux exited with " + exit);
@@ -903,7 +929,7 @@ public final class CodexRuntimeService extends Service {
             Thread.interrupted();
         } catch (Exception | LinkageError e) {
             Log.e("Codex", "Workspace failed", e);
-            failureDetail = e.toString();
+            failureDetail = com.ai.codex.CodexStartupLog.withExitTail(e.toString(), exitTranscript);
             // A main-thread rejection may interrupt prepare().get(). Preserve
             // its original cause instead of replacing it with InterruptedException.
             Throwable startupError = com.ai.codex.RuntimeStartupFailure.persistentCause(runtime.failure().getNow(null));
@@ -1025,7 +1051,10 @@ public final class CodexRuntimeService extends Service {
         // through the native generation gate at that time, so this old Service
         // cannot kill an intervening new Service generation.
         CodexBackendRuntime endingRuntime = executorRuntime;
-        endingRuntime.requestStop();
+        com.ai.codex.RuntimeLease endingLease = desktopLease;
+        java.util.concurrent.CompletableFuture.allOf(endingRuntime.requestStop(), workspaceClosed, cleanupExited).thenRun(() -> {
+            if (endingLease != null) endingLease.close();
+        });
         workspaceClosed.thenRun(() -> mainHandler.post(() -> endingRuntime.shutdownAfterCleanup(
                 () -> android.os.Process.killProcess(android.os.Process.myPid()))));
     }

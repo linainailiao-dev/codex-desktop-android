@@ -7,7 +7,7 @@ import re
 import subprocess
 
 PROJECT = Path(__file__).resolve().parents[2]
-PACKAGES = ("com.ai.codex", "com.openai.chatgpt", "com.ai.codex.runasqualification.v1")
+PACKAGES = ("com.ai.ncode", "com.openai.chatgpt", "com.ai.codex.runasqualification.v1")
 
 
 def main():

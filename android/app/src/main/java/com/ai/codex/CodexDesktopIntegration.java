@@ -32,12 +32,13 @@ public final class CodexDesktopIntegration {
             asset(context, "codex-tools/" + name, new File(library, name), false);
         File bin = directory(root, "usr/local/bin");
         asset(context, "codex-tools/codex-session.sh", new File(bin, "codex-session"), true);
+        asset(context, "codex-tools/codex-pulse.pa", new File(share, "pulseaudio-native.pa"), false);
         asset(context, "codex-tools/termux-cli-bridge.py", new File(bin, "codex-termux"), true);
         asset(context, "codex-tools/terminal.py", new File(bin, "codex-terminal"), true);
         asset(context, "codex-tools/terminal.py", new File(tools, "terminal.py"), false);
         installTree(context, "codex-android", directory(share, "plugins/codex-android"));
         JSONObject device = new JSONObject().put("schema", "codex.android.bridge.v1")
-                .put("androidUid", android.os.Process.myUid()).put("httpUrl", "http://127.0.0.1:3090")
+                .put("androidUid", android.os.Process.myUid()).put("httpUrl", "http://127.0.0.1:" + CodexDeviceHttp.PORT)
                 .put("httpToken", CodexDeviceHttp.token(context));
         Files.writeString(new File(share, "android-bridge.json").toPath(), device.toString() + "\n");
         return tools;

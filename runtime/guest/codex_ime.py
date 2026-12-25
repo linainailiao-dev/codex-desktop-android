@@ -21,7 +21,7 @@ from codex_foldable import read_layout
 LOG = logging.getLogger("codex.ime")
 HOOK = Path(__file__).with_name("keyboard-focus.js").read_text(encoding="utf-8")
 FOLDABLE_HOOK = Path(__file__).with_name("foldable-layout.js").read_text(encoding="utf-8")
-PORT = int(os.environ.get("CODEX_CDP_PORT", "9223"))
+PORT = int(os.environ.get("CODEX_CDP_PORT", "19223"))
 REASONS = frozenset(("pointer", "focus", "blur", "window-focus", "window-blur", "resume", "hidden", "attach"))
 
 

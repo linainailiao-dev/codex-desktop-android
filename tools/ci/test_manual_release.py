@@ -37,6 +37,24 @@ class NativeBaselineTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
 
+    def test_native_input_and_new_apk_have_separate_signing_identities(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "WORK", Path(tmp)), \
+                patch.object(release, "prepare_workspace"), patch("builtins.print"), \
+                patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "ANDROID_HOME": tmp,
+                                        "RUNNER_TEMP": tmp, "CODEX_KEYSTORE_BASE64": "dGVzdA=="}, clear=True):
+            release.plan()
+            plan = release.state()
+            self.assertEqual(plan["applicationId"], "com.ai.ncode")
+            signing = plan["signingCertificateSha256"]
+            self.assertNotEqual(signing, plan["nativeBaseline"]["certificateSha256"])
+            with patch.object(release, "command", side_effect=RuntimeError("mock build")) as build:
+                with self.assertRaisesRegex(RuntimeError, "mock build"):
+                    release.apk()
+            args = build.call_args.args[1]
+            self.assertEqual(args[args.index("--certificate-sha256") + 1], signing)
+            env = build.call_args.kwargs["env"]
+            self.assertEqual(env["CODEX_SIGNING_CERT_SHA256"], signing)
+            self.assertFalse(Path(env["CODEX_SIGNING_KEYSTORE"]).exists())
 
 
 

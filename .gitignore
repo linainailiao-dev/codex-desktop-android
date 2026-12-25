@@ -27,6 +27,11 @@ local.properties
 auth.json
 adbkey
 adbkey.pub
+/signing/
+/Screenshot_*
+/Screenrecorder-*
+storepass
+keypass
 *.jks
 *.keystore
 *.p12

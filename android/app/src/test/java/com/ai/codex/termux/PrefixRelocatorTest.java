@@ -9,7 +9,7 @@ import org.junit.Test;
 
 public class PrefixRelocatorTest {
     @Test public void relocatesAcrossArbitraryReadBoundariesWithoutChangingSourceDigest() throws Exception {
-        String from = "/data/data/com.termux/files", to = "/data/data/com.ai.codex/env";
+        String from = "/data/data/com.termux/files", to = "/data/data/com.ai.ncode/env";
         byte[] prefix = from.getBytes(StandardCharsets.UTF_8);
         for (int block : new int[]{1, 2, 13, 65536}) {
             byte[] data = new byte[131200];

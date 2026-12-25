@@ -44,7 +44,7 @@ public final class CodexAndroidPermissionActivity extends Activity {
             String blocked = blockedOutcome(context, requestedScope);
             if (blocked != null) return error(blocked);
         }
-        if (!CodexActivity.isVisible() && !AndroidToolsActivity.isVisible()) return error("codex_not_visible");
+        if (!CodexDeviceFeatures.foreground()) return error("codex_not_visible");
         final Context app = context.getApplicationContext();
         final CountDownLatch dispatched = new CountDownLatch(1);
         final JSONObject[] result = new JSONObject[1];
@@ -60,7 +60,7 @@ public final class CodexAndroidPermissionActivity extends Activity {
                     result[0] = response(true, "already_granted", requestedScope);
                 } else if (blocked != null) {
                     result[0] = error(blocked);
-                } else if (!CodexActivity.isVisible() && !AndroidToolsActivity.isVisible()) {
+                } else if (!CodexDeviceFeatures.foreground()) {
                     result[0] = error("codex_not_visible");
                 } else {
                     pendingScope = requestedScope;

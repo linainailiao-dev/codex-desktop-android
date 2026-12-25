@@ -14,18 +14,18 @@ parser.add_argument("--guest-root", action="store_true", help="Emulate Debian UI
 parser.add_argument("command", nargs=argparse.REMAINDER)
 args = parser.parse_args()
 adb = ["adb", "-s", args.serial]
-package = subprocess.check_output(adb + ["shell", "dumpsys", "package", "com.ai.codex"], text=True, stdin=subprocess.DEVNULL)
+package = subprocess.check_output(adb + ["shell", "dumpsys", "package", "com.ai.ncode"], text=True, stdin=subprocess.DEVNULL)
 match = re.search(r"^\s*codePath=(.+)$", package, re.M)
 if match is None:
     raise RuntimeError("Codex package has no installed code path")
 code = match.group(1).strip()
 native = code + "/lib/arm64"
 def app_read(*command):
-    return subprocess.check_output(adb + ["shell", "run-as com.ai.codex " + shlex.join(command)],
+    return subprocess.check_output(adb + ["shell", "run-as com.ai.ncode " + shlex.join(command)],
                                    text=True, stdin=subprocess.DEVNULL).strip()
 
 base = app_read("pwd")
-if not re.fullmatch(r"/data/(?:user/[0-9]+|data)/com\.ai\.codex", base):
+if not re.fullmatch(r"/data/(?:user/[0-9]+|data)/com\.ai\.ncode", base):
     raise RuntimeError("Unexpected Codex application data directory")
 user = app_read("cat", "files/debian/etc/codex-user")
 if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user) or user == "root":
@@ -40,7 +40,7 @@ if not all(value.isdecimal() and int(value) > 0 for value in account[2:4]):
 guest_home = account[5]
 if guest_home != "/home/" + user or str(PurePosixPath(guest_home)) != guest_home or account[6] != "/bin/bash":
     raise RuntimeError("Selected guest home/shell differs from the installed identity contract")
-uid = subprocess.check_output(adb + ["shell", "run-as", "com.ai.codex", "id", "-u"], text=True, stdin=subprocess.DEVNULL).strip()
+uid = subprocess.check_output(adb + ["shell", "run-as", "com.ai.ncode", "id", "-u"], text=True, stdin=subprocess.DEVNULL).strip()
 if not uid.isdecimal() or int(uid) <= 0:
     raise RuntimeError("ADB did not select an unprivileged Android application UID")
 env = ["env", f"LD_LIBRARY_PATH={base}/files/native:{native}",
@@ -51,8 +51,8 @@ command = [native + "/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvi
 for path in ["/dev", "/proc", "/sys", "/system", "/apex", base + "/cache/x11:/tmp", base + "/cache/shm:/dev/shm"]:
     command += ["-b", path]
 command += ["/usr/bin/env", "-i", "HOME=" + guest_home, "USER=" + user, "LOGNAME=" + user, "LANG=C.UTF-8",
-            "PATH=/usr/local/bin:/usr/bin:/bin", "DISPLAY=:2", f"CODEX_IME_UID={uid}", f"CODEX_URL_UID={uid}"]
+            "PATH=/usr/local/bin:/usr/bin:/bin", "DISPLAY=:3", f"CODEX_IME_UID={uid}", f"CODEX_URL_UID={uid}"]
 command += args.command or ["/bin/bash"]
 # Android install paths contain '='; env would mistake that executable path for
 # another variable assignment. A fixed shell path ends env's assignment parsing.
-raise SystemExit(subprocess.call(adb + ["shell", "run-as com.ai.codex " + shlex.join(env + ["/system/bin/sh", "-c", "exec " + shlex.join(command)])]))
+raise SystemExit(subprocess.call(adb + ["shell", "run-as com.ai.ncode " + shlex.join(env + ["/system/bin/sh", "-c", "exec " + shlex.join(command)])]))

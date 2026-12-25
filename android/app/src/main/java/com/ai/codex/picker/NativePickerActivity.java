@@ -213,7 +213,14 @@ public final class NativePickerActivity extends Activity {
     private void closeMedia(){if(preview!=null){preview.close();deck.removeView(preview);preview=null;browser.setVisibility(View.VISIBLE);render();}}
     private void confirm(){
         ArrayList<String> result=project?new ArrayList<>(Collections.singleton(focus.getPath())):new ArrayList<>(chosen);
-        try{paths.selection(project?"project":"refs",result);setResult(RESULT_OK,new Intent().putExtra("id",requestId).putStringArrayListExtra("paths",result));finish();}
+        try{
+            var selection=paths.selection(project?"project":"refs",result);
+            boolean[] folders=new boolean[result.size()];
+            for(int i=0;i<folders.length;i++)folders[i]="folder".equals(selection.getJSONObject(i).getString("kind"));
+            setResult(RESULT_OK,new Intent().putExtra("id",requestId).putStringArrayListExtra("paths",result)
+                    .putExtra("folders",folders));
+            finish();
+        }
         catch(Exception e){chosen.removeIf(s->{try{paths.checked(s);return false;}catch(IOException gone){return true;}});notice(e);render();}
     }
     private void notice(Exception e){notice(e.getMessage()==null?"操作未完成":e.getMessage());}

@@ -18,8 +18,8 @@ public final class CodexPrivilegedContext {
         Object current=thread.getMethod("currentActivityThread").invoke(null);
         if (current==null) current=thread.getMethod("systemMain").invoke(null);
         Context system=(Context)thread.getMethod("getSystemContext").invoke(current);
-        Context app=system.createPackageContext("com.ai.codex",Context.CONTEXT_IGNORE_SECURITY);
-        android.content.pm.ApplicationInfo info=app.getPackageManager().getApplicationInfo("com.ai.codex",0);
+        Context app=system.createPackageContext(BuildConfig.APPLICATION_ID,Context.CONTEXT_IGNORE_SECURITY);
+        android.content.pm.ApplicationInfo info=app.getPackageManager().getApplicationInfo(BuildConfig.APPLICATION_ID,0);
         String source=new File(info.sourceDir).getCanonicalPath();
         if (info.uid!=expectedUid || !source.equals(info.sourceDir) || !source.startsWith("/data/app/")
                 || !source.equals(System.getProperty("java.class.path")))

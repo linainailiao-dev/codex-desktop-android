@@ -45,7 +45,7 @@ public final class PickerHost implements AutoCloseable, PickerExchange.Host {
     public String recent(){return PickerStorage.prefs(activity).getString("lastProject","");}
     public void remember(String path){PickerStorage.prefs(activity).edit().putString("lastProject",path).apply();}
     public void show(String id,String op,File start){
-        activity.startActivityForResult(new Intent(activity,NativePickerActivity.class).putExtra("id",id)
+        activity.startActivityForResult(new Intent(activity,SystemPickerActivity.class).putExtra("id",id)
             .putExtra("mode",op).putExtra("start",start.getPath()).putExtra("shared",shared),REQUEST);
     }
     public void result(int code,Intent data){

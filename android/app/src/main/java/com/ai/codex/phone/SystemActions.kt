@@ -22,7 +22,6 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
-import com.ai.codex.CodexActivity
 import com.ai.codex.R
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -296,7 +295,7 @@ class SystemActions(private val app: Context) : SystemApi {
             return SysResult(false, "DSH 的「${AppStrings.get(app, R.string.phone_reminder_channel)}」通知渠道已关闭。请用户在系统设置中开启该渠道后再试。")
         }
         val open = PendingIntent.getActivity(
-            app, 0, Intent(app, CodexActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            app, 0, EntryRoutes.openApp(app),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = builder(CHANNEL_NOTIFY)

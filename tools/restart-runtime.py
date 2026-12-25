@@ -13,14 +13,14 @@ def main():
     parser.add_argument("--serial", required=True)
     args = parser.parse_args()
     adb = ["adb", "-s", args.serial]
-    service = "com.ai.codex/com.termux.x11.CodexRuntimeService"
+    service = "com.ai.ncode/com.termux.x11.CodexRuntimeService"
 
     def run(*command):
         return subprocess.run(adb + list(command), check=True, capture_output=True,
                               text=True, timeout=30).stdout
 
     def runtime_pid():
-        result = subprocess.run(adb + ["shell", "pidof", "com.ai.codex:runtime"],
+        result = subprocess.run(adb + ["shell", "pidof", "com.ai.ncode:runtime"],
                                 capture_output=True, text=True, timeout=10)
         if result.returncode not in (0, 1):
             raise RuntimeError("Could not inspect runtime process")
@@ -32,16 +32,16 @@ def main():
         raise RuntimeError("Android is locked or its lock state could not be verified")
     before = runtime_pid()
     if before:
-        run("shell", "run-as", "com.ai.codex", "am", "startservice", "--user", "0",
+        run("shell", "run-as", "com.ai.ncode", "am", "startservice", "--user", "0",
             "-a", "stop", "-n", service)
         deadline = time.monotonic() + 15
         while runtime_pid():
             if time.monotonic() >= deadline:
                 raise RuntimeError("Normal stop did not complete; no forced termination attempted")
             time.sleep(0.1)
-    run("shell", "am", "start", "-n", "com.ai.codex/.CodexActivity")
+    run("shell", "am", "start", "-n", "com.ai.ncode/com.ai.codex.CodexDesktopActivity")
     # If the Activity was already top-most, onResume is not called again.
-    run("shell", "run-as", "com.ai.codex", "am", "start-foreground-service",
+    run("shell", "run-as", "com.ai.ncode", "am", "start-foreground-service",
         "--user", "0", "-a", "com.ai.codex.START_RUNTIME", "-n", service)
     deadline = time.monotonic() + 15
     while not (after := runtime_pid()):

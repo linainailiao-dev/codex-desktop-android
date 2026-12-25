@@ -2,7 +2,7 @@ package com.ai.codex.phone
 
 import android.app.*
 import android.content.*
-import com.ai.codex.CodexActivity
+import com.ai.codex.nativechat.NativeChatService
 import com.ai.codex.R
 import com.ai.codex.LiveNotifications
 import com.ai.codex.phone.i18n.AppStrings
@@ -12,7 +12,8 @@ import android.os.SystemClock
 import android.net.Uri
 
 object EntryRoutes {
-    fun openApp(c: Context) = Intent(c, CodexActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    fun openApp(c: Context) = Intent(c, NativeChatService.currentActivity())
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     fun openChat(c: Context, sessionId: String?, host: String?) = openApp(c)
     fun openUrl(c: Context, url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 }

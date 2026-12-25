@@ -16,6 +16,9 @@ import tomllib
 
 OFFICIAL_CLI = '/usr/lib/chatgpt/resources/codex'
 KEY = 'projectlessWorkspaceRoot'
+# The installed Android application ID is independent of the Java/JNI namespace.
+APPLICATION_ID = 'com.ai.ncode'
+PROJECT_ROOT = re.compile(r'/data/(?:data|user/[0-9]+)/' + re.escape(APPLICATION_ID) + r'/files/projects')
 
 
 def inside_workspace(value, workspace):
@@ -31,7 +34,7 @@ def selected_workspace(env):
         workspace = env.get('CODEX_TERMUX_WORKSPACE', '')
     else:
         return None
-    if not re.fullmatch(r'/data/(?:data|user/\d+)/com\.ai\.codex/files/projects', workspace):
+    if not PROJECT_ROOT.fullmatch(workspace):
         raise ValueError('Native phone workspace is not the declared application project root')
     if not stat.S_ISDIR(os.lstat(workspace).st_mode):
         raise ValueError('Native phone workspace must be a real directory')

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const { integrate, termuxRuntimePaths, termuxProjectParams, termuxRequestParams } = require('../tools/runtime/codex-workspace-provider.cjs');
 
-const termuxEnv = { CODEX_TERMUX: '1', CODEX_TERMUX_PREFIX: '/data/data/com.ai.codex/env/usr',
+const termuxEnv = { CODEX_TERMUX: '1', CODEX_TERMUX_PREFIX: '/data/data/com.ai.ncode/env/usr',
   CODEX_TERMUX_SHARED_STORAGE: '/storage/emulated/0' };
 
 test('prepared local thread requests retain upstream instructions and include the real Termux runtime', () => {
@@ -17,7 +17,7 @@ test('prepared local thread requests retain upstream instructions and include th
     const result = termuxRequestParams(method, params, { kind: 'local' }, termuxEnv);
     assert.equal(result.cwd, '/storage/emulated/0/project');
     assert.ok(result.developerInstructions.startsWith(original));
-    assert.match(result.developerInstructions, /PREFIX=\/data\/data\/com\.ai\.codex\/env\/usr/);
+    assert.match(result.developerInstructions, /PREFIX=\/data\/data\/com\.ai\.ncode\/env\/usr/);
     assert.match(result.developerInstructions, /HOME, CODEX_HOME, and script files/);
     assert.match(result.developerInstructions, /unless the user explicitly requests Debian execution/);
     assert.match(result.developerInstructions, /delegated tasks/);
@@ -32,12 +32,12 @@ test('prepared local thread requests retain upstream instructions and include th
 
 test('runtime instruction refresh updates its own block without changing caller text', () => {
   const initial = termuxRequestParams('thread/start', { developerInstructions: 'Keep this text.\n' }, { kind: 'local' }, termuxEnv);
-  const nextEnv = { ...termuxEnv, CODEX_TERMUX_PREFIX: '/data/user/10/com.ai.codex/env/usr' };
+  const nextEnv = { ...termuxEnv, CODEX_TERMUX_PREFIX: '/data/user/10/com.ai.ncode/env/usr' };
   const refreshed = termuxRequestParams('thread/resume', initial, { kind: 'local' }, nextEnv);
   assert.ok(refreshed.developerInstructions.startsWith('Keep this text.\n\n\n'));
   assert.equal(refreshed.developerInstructions.split('<codex_android_termux_environment>').length, 2);
-  assert.match(refreshed.developerInstructions, /PREFIX=\/data\/user\/10\/com\.ai\.codex\/env\/usr/);
-  assert.doesNotMatch(refreshed.developerInstructions, /PREFIX=\/data\/data\/com\.ai\.codex/);
+  assert.match(refreshed.developerInstructions, /PREFIX=\/data\/user\/10\/com\.ai\.ncode\/env\/usr/);
+  assert.doesNotMatch(refreshed.developerInstructions, /PREFIX=\/data\/data\/com\.ai\.ncode/);
 });
 
 test('turns refresh application context for existing chats without replacing other context or user input', () => {
@@ -181,7 +181,7 @@ test('Termux retains upstream validation without running obsolete GNU dependency
   try {
     Object.defineProperty(process, 'arch', { value: 'arm64' });
     Object.defineProperty(process, 'platform', { value: 'linux' });
-    Object.assign(process.env, { CODEX_WORKSPACE_PROVIDER: '1', CODEX_TERMUX: '1', CODEX_TERMUX_PREFIX: '/data/data/com.ai.codex/env/usr' });
+    Object.assign(process.env, { CODEX_WORKSPACE_PROVIDER: '1', CODEX_TERMUX: '1', CODEX_TERMUX_PREFIX: '/data/data/com.ai.ncode/env/usr' });
     let validated = 0, diagnosed = 0;
     const paths = { runtimeRoot: '/fixture/does-not-exist' };
     const status = { installed: true, problems: [] };

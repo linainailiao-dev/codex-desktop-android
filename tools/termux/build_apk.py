@@ -16,10 +16,19 @@ import sys
 from version import read
 
 ROOT = Path(__file__).resolve().parents[2]
+APPLICATION_ID = 'com.ai.ncode'
 
 
 def run(argv, **kwargs):
     subprocess.run(list(map(str,argv)),check=True,**kwargs)
+
+
+def check_output(apk, name, code):
+    metadata=json.loads(apk.with_name('output-metadata.json').read_text())
+    if (metadata.get('applicationId') != APPLICATION_ID or metadata.get('variantName') != 'debug'
+            or not any(row.get('outputFile') == apk.name and row.get('versionName') == name
+                       and row.get('versionCode') == code for row in metadata.get('elements', []))):
+        raise ValueError('Expected a debug APK for the selected Codex Native application and version')
 
 
 def main():
@@ -27,6 +36,7 @@ def main():
     for key in ('runtime-jni','x11-jni','termux-assets','desktop-assets','sdk','gradle','output'):
         parser.add_argument('--'+key,type=Path,required=True)
     parser.add_argument('--phone-image-assets',type=Path)
+    parser.add_argument('--install-jni',type=Path,help='Optional verified prebuilt arm64 installer JNI directory')
     parser.add_argument('--video-inputs',type=Path,default=ROOT/'work/video',help='Output of tools/video/prepare.py')
     parser.add_argument('--full',action='store_true')
     parser.add_argument('--hotfix-base',type=Path,help='Previous full APK with identical installed runtimes')
@@ -45,7 +55,7 @@ def main():
     if args.hotfix_base and (args.full or not args.phone_image_assets or not args.hotfix_base.is_file()):
         parser.error('--hotfix-base requires a previous APK, image metadata and no --full')
     if args.output.exists(): raise FileExistsError('Build output must be a new directory')
-    if not os.environ.get('CODEX_SIGNING_KEYSTORE'): raise ValueError('Set CODEX_SIGNING_KEYSTORE to the original signing key')
+    if not os.environ.get('CODEX_SIGNING_KEYSTORE'): raise ValueError('Set CODEX_SIGNING_KEYSTORE to the signing key for com.ai.ncode')
     args.output.mkdir(parents=True)
     env=dict(os.environ,ANDROID_HOME=str(args.sdk.resolve()),ANDROID_SDK_ROOT=str(args.sdk.resolve()))
     argv=[args.gradle.resolve(),'-p',ROOT/'android','--no-daemon','--console=plain','--max-workers=4',
@@ -53,6 +63,7 @@ def main():
         '-PcodexTermuxAssets='+str(args.termux_assets.resolve()),'-PcodexDesktopClientAssets='+str(args.desktop_assets.resolve()),
         '-PcodexVersionCode='+str(code),'-PcodexVersionName='+name]
     if args.offline: argv.append('--offline')
+    if args.install_jni: argv.append('-PcodexInstallJni='+str(args.install_jni.resolve()))
     argv.append('-PcodexVideoInputs='+str(args.video_inputs.resolve()))
     if args.phone_image_assets:
         argv += ['-PcodexPhoneImageAssets='+str(args.phone_image_assets.resolve())]
@@ -61,8 +72,9 @@ def main():
     argv += [':app:testDebugUnitTest',':app:assembleDebug']
     run(argv,env=env)
     source=ROOT/'android/app/build/outputs/apk/debug/app-debug.apk'
+    check_output(source,name,code)
     kind='hotfix' if args.hotfix_base else ('full' if args.full else 'update')
-    artifact=args.output/f'Codex-Android-{name}-{kind}.apk'
+    artifact=args.output/f'Codex-Native-{name}-arm64-debug-{kind}.apk'
     shutil.copyfile(source,artifact)
     signer=args.sdk/'build-tools/36.0.0/apksigner'
     signature=subprocess.check_output([str(signer),'verify','--verbose','--print-certs',str(artifact)],text=True)
@@ -75,6 +87,7 @@ def main():
     with artifact.open('rb') as stream: sha=hashlib.file_digest(stream,'sha256').hexdigest()
     if artifact.stat().st_size >= 2*1024**3: raise ValueError('APK exceeds the GitHub Release asset limit')
     report={'success':True,'apk':str(artifact.resolve()),'sha256':sha,'versionName':name,'versionCode':code,
+        'applicationId':APPLICATION_ID,'certificateSha256':certs[0].lower(),
         'full':args.full,'deviceQualified':False,'backend':'termux-community'}
     (args.output/'build-report.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report))

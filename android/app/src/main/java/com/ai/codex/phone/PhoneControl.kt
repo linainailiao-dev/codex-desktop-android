@@ -19,7 +19,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
-import com.ai.codex.CodexActivity
 import com.ai.codex.R
 import com.ai.codex.phone.a11y.A11yKeeper
 import com.ai.codex.phone.a11y.MlKitLocalOcr
@@ -450,7 +449,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         sessions.beginCallerLaunch()
         this.rootfs = rootfs
         if (safe) {
-            PhoneGuest.clearConfig(rootfs)
+            PhoneGuest.clearConfig(app)
             if (isEnabled()) log("[dsh-app] phone control stays off in safe mode")
             emitStatus()
             return false
@@ -459,7 +458,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             tasks.clearStop()
             skillLifecycle.launched()
             val ep = bridge.start(withTcp = prefs.getBoolean(K_TCP_FALLBACK, false))
-            PhoneGuest.writeConfig(rootfs, ep)
+            PhoneGuest.writeConfig(app, ep)
             refreshScreenOff()
             emitStatus()
             true
@@ -502,7 +501,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         displaySelection.clear()
         PhoneRegistry.overlayGate?.clearStatus { /* Stale displayed status only. */ }
         core.worker.retire()
-        rootfs?.let { PhoneGuest.clearConfig(it) }
+        if (rootfs != null) PhoneGuest.clearConfig(app)
         refreshScreenOff()
     }
 
@@ -576,7 +575,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val intent = if (sessionId != null) {
             EntryRoutes.openChat(app, sessionId, host)
         } else {
-            Intent(app, CodexActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            EntryRoutes.openApp(app)
         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val from: Context = PhoneA11yService.instance ?: app
         return try {

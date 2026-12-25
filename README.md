@@ -1,4 +1,8 @@
-# Codex Desktop Android
+# Codex Native
+
+本项目基于 [JinShichang/codex-desktop-android 1.0.0.12](https://github.com/JinShichang/codex-desktop-android/tree/8cd7e78b84d55407b496d5649cc8bdf6d2786777) 修改。2026-12-25 发布的源码版本 1.0.0.26 增加了原生聊天、多会话、文件附件、供应商管理和会话恢复，详见[变更记录](CHANGELOG.md)。Android 宿主及适配代码继续采用 [GPL-3.0-or-later](LICENSE)，第三方组件保留[各自的许可和署名](THIRD_PARTY_NOTICES.md)。
+
+本分支的 Android 包名为 `com.ai.ncode`，使用独立签名，可以和原版 `com.ai.codex` 一起安装。首次安装请使用新版完整包。两款应用的私有数据相互独立，登录、项目授权和历史记录不会自动从原版迁入。新版内部的桌面和原生聊天共用一个后端环境。
 
 https://github.com/user-attachments/assets/106fb10e-1151-4f02-9a93-da7b29ec0529
 
@@ -7,7 +11,15 @@ https://github.com/user-attachments/assets/106fb10e-1151-4f02-9a93-da7b29ec0529
 Codex Android 是基于 FoldGPT 的独立适配项目，把 Linux ARM64 版 ChatGPT 桌面客户端带到 Android 上。它提供简体中文界面、启动全屏、共享存储项目，以及带屏幕边缘提示的前台手机操控。
 
 
-> 当前测试版为 1.0.0.7（versionCode 105）。Linux ARM64 桌面为 26.1209.22210，内嵌 Termux CLI 为 0.177.1。完整 debug 包沿用原签名，支持覆盖安装。本次将已在独立 Demo 验证的 Zink + VA 图形路径和覆盖式侧栏接入主应用，等待真实使用反馈。
+> 点「Codex Native」直接进入原生聊天。长按图标可选择「Codex 桌面版」，原生聊天中也可以从「更多」切换。[首次使用和切换说明](docs/native-chat.md)
+
+原生端左上角可展开侧边栏、添加项目和搜索历史对话。长按会话可以置顶、创建分支、重命名、复制标题或删除。点账号上方的「剩余额度」可查看各周期的剩余比例和重置时间。[会话管理和额度说明](docs/native-chat.md#管理会话)
+
+点侧边栏底部的账号或「更多 → 模型与供应商」，可在[独立模型页](docs/native-chat.md#账号和设置)管理 ChatGPT 订阅、OpenAI API Key 和自定义 Responses 渠道。各供应商独立设置默认模型，共用项目和对话历史。点回形针进入系统文件选择器，长按可以引用文件夹。
+
+点终端摘要可以展开命令列表，再点具体命令查看 Shell 输出。Codex 查看过的本地图片会直接在聊天里显示。长按文字可以选词、复制或引用。
+
+点发送键旁的[模型名称](docs/native-chat.md#切换模型和思考强度)，在同一个浮层里选模型、拖动滑条调整思考强度，或点闪电切换 FAST。权限模式在回形针旁单独选择。顶部会显示任务阶段、当前工具、网络变化和 Codex 的重试提示。[了解权限模式和切换时机](docs/native-chat.md#在对话中切换权限)
 
 ## 功能亮点
 
@@ -33,6 +45,7 @@ Codex Android 是基于 FoldGPT 的独立适配项目，把 Linux ARM64 版 Chat
 
     
 - 1.0 架构的**完整 APK**内含 Termux 后端和 Debian 桌面环境，无需另装 Termux。升级包适用于已经初始化过 Debian 的设备；首次安装请使用完整包。
+- 首次用普通图标完成运行环境初始化，进入原生聊天后可在「更多 → 模型与供应商」中登录。长按图标可打开桌面版。
 - 设置调整在应用快捷方式中（App Shortcuts）长按APP图标可以看到Android工具和Codex设置选项。
 - 界面太小可以在顶部视图倒数第四项放大，手机一般放大到200%较为合适。
 - 怎么删除对话或项目？双指同时点击一个位置就是鼠标右键，然后在右键菜单中删除对话或项目。
@@ -56,9 +69,9 @@ Codex Android 是基于 FoldGPT 的独立适配项目，把 Linux ARM64 版 Chat
 
 Codex v71 后已加入 DocumentsProvider，可向 CC Switch 提供整个 `.codex` 目录：
 
-1. 启动一次 Codex，完成运行环境和配置目录初始化，然后安全退出桌面客户端。
-2. 在 CC Switch 中点击“连接配置目录”，从系统文件选择器进入 **Codex → .codex**，选择“使用此文件夹”并授权。
-3. 保存并应用服务商配置后，重新启动 Codex，建立新会话确认配置生效。
+1. 启动一次 Codex Native，完成运行环境和配置目录初始化，然后安全退出。
+2. 在 CC Switch 中点击“连接配置目录”，从系统文件选择器进入 **Codex Native → .codex**，选择“使用此文件夹”并授权。
+3. 保存并应用服务商配置后，重新启动 Codex Native，建立新会话确认配置生效。
 
 CC Switch 的安装包、使用说明和功能范围见其[项目主页](https://github.com/JinShichang/cc-switch-android)。
 
@@ -66,10 +79,11 @@ CC Switch 的安装包、使用说明和功能范围见其[项目主页](https:/
 
 - **Android 宿主**负责显示、触摸、键盘和运行时启停，通过内嵌的 Termux:X11 显示桌面客户端。
 - **桌面前端**使用 PRoot 提供 Debian 用户空间，运行 Linux ARM64 桌面客户端。
+- **原生聊天前端**使用 Android 系统控件，通过标准输入输出直接连接内嵌 CLI 的 `app-server`，复用已有配置和会话。两种前端分时使用同一套本地环境。
 - **本地后端**使用 APK 内嵌的 Termux 社区版 Codex CLI，在 Android 应用 UID 下运行命令与工具；宿主通过 stdio 中继对接，不再维护自建执行器或 Codex Rust 补丁。模型推理由在线服务完成。
 - **手机操控**通过本机 MCP 接入 Codex。前台读屏、点击和输入由 Android 无障碍服务执行，Root 功能单独授权。
 
-当前应用包名为 `com.ai.codex`。[架构文档](docs/architecture.md) · [Termux 后端包清单](runtime/termux/packages.lock.json)
+Android 安装包名为 `com.ai.ncode`，Java 类和 JNI 使用原命名空间 `com.ai.codex`。[架构文档](docs/architecture.md) · [Termux 后端包清单](runtime/termux/packages.lock.json)
 
 ## 使用 Agent 部署
 

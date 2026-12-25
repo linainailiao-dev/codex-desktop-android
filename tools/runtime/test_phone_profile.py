@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import stat
 import tempfile
 import tomllib
 import unittest
@@ -23,15 +24,29 @@ class PhoneProfileTest(unittest.TestCase):
                 self.assertEqual({'status': 'unselected'}, PROFILE.prepare(env))
                 writer.assert_not_called()
 
+    def test_native_project_root_accepts_both_android_spellings(self):
+        for base in ('/data/user/0', '/data/data', '/data/user/10'):
+            path = base + '/com.ai.ncode/files/projects'
+            env = {'CODEX_PHONE_CLIENT_COMPAT': '1', 'CODEX_TERMUX': '1', 'CODEX_TERMUX_WORKSPACE': path}
+            with self.subTest(path=path), mock.patch.object(PROFILE.os, 'lstat') as info:
+                info.return_value.st_mode = stat.S_IFDIR | 0o700
+                self.assertEqual(path, PROFILE.selected_workspace(env))
+                info.assert_called_once_with(path)
+                info.return_value.st_mode = stat.S_IFLNK | 0o777
+                with self.assertRaisesRegex(ValueError, 'real directory'):
+                    PROFILE.selected_workspace(env)
+
     def test_declared_workspace_cannot_expand_to_home_or_parent(self):
-        for path in ('/', '/home/codex', '/data/data/com.ai.codex/files',
-                     '/data/data/com.ai.codex/files/projects/../secrets'):
+        for path in ('/', '/home/codex', '/data/data/com.ai.ncode/files',
+                     '/data/data/com.ai.ncode/files/projects/../secrets',
+                     '/data/user/0/com.ai.codex/files/projects', '/data/user/0/comXaiXncode/files/projects',
+                     '/data/user/0/com.ai.ncode/files/projects/subdir', '/data/user/x/com.ai.ncode/files/projects'):
             with self.assertRaises(ValueError):
                 PROFILE.selected_workspace({'CODEX_PHONE_CLIENT_COMPAT': '1',
                     'CODEX_TERMUX': '1', 'CODEX_TERMUX_WORKSPACE': path})
 
     def test_existing_native_subfolder_is_preserved_but_sibling_and_traversal_are_not(self):
-        root = '/data/data/com.ai.codex/files/projects'
+        root = '/data/data/com.ai.ncode/files/projects'
         for path in (root, root + '/custom'):
             self.assertTrue(PROFILE.inside_workspace(path, root))
         for path in (root + '-other', root + '/../secrets', '/home/codex/Documents/Codex', None):

@@ -135,7 +135,12 @@ def plan():
             or not re.fullmatch(r"[0-9a-f]{64}", baseline.get("sha256", ""))
             or not re.fullmatch(r"[0-9a-f]{64}", baseline.get("certificateSha256", ""))):
         raise ValueError("Invalid native baseline descriptor")
+    # The upstream certificate authenticates the JNI inputs only. This app has its own key.
+    signing = (ROOT / "config/android/signing-certificate.sha256").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", signing):
+        raise ValueError("Invalid APK signing certificate SHA-256")
     save(WORK / "plan.json", {"termux": {"version": backend, "packageLockSha256": digest(lock)},
+        "applicationId": "com.ai.ncode", "signingCertificateSha256": signing,
         "desktopSelector": desktop, "versionCode": code, "versionName": name, "releaseTag": tag,
         "nativeBaseline": baseline, "nativeRebuilt": False, "deviceQualified": False,
         "sourceCommit": os.environ.get("GITHUB_SHA") or run(["git", "rev-parse", "HEAD"])})
@@ -318,27 +323,32 @@ def apk():
         raise ValueError("Configure the CODEX_KEYSTORE_BASE64 repository secret before running a release")
     key = Path(os.environ.get("RUNNER_TEMP", WORK / "private")) / "codex-release.keystore"
     key.parent.mkdir(parents=True, exist_ok=True)
-    with key.open("xb") as stream:
-        os.chmod(key, 0o600)
-        stream.write(base64.b64decode(encoded, validate=True))
-    env = dict(os.environ, CODEX_SIGNING_KEYSTORE=str(key))
+    env = dict(os.environ, CODEX_SIGNING_KEYSTORE=str(key),
+               CODEX_SIGNING_CERT_SHA256=value["signingCertificateSha256"])
+    stream = key.open("xb")
     try:
+        with stream:
+            os.chmod(key, 0o600)
+            stream.write(base64.b64decode(encoded, validate=True))
         command("apk-build", [sys.executable, "-B", builder,
             "--runtime-jni", native / "runtime", "--x11-jni", native / "x11",
             "--termux-assets", WORK / "termux-assets", "--desktop-assets", WORK / "phone-image/assets",
             "--phone-image-assets", WORK / "phone-image/assets", "--full",
             "--sdk", sdk, "--gradle", shutil.which("gradle"), "--output", WORK / "candidate",
-            "--certificate-sha256", value["nativeBaseline"]["certificateSha256"],
+            "--certificate-sha256", value["signingCertificateSha256"],
             "--version-code", str(value["versionCode"]), "--version-name", value["versionName"]], env=env)
     finally:
         key.unlink(missing_ok=True)
     report = json.loads((WORK / "candidate/build-report.json").read_text())
+    if (report["applicationId"] != value["applicationId"]
+            or report["certificateSha256"] != value["signingCertificateSha256"]):
+        raise ValueError("Output APK identity differs from the release plan")
     artifact = Path(report["apk"])
     if not report["success"] or artifact.stat().st_size >= 2 * 1024**3:
         raise ValueError("Full APK failed verification or exceeds the Release size limit")
     release = WORK / "release"
     release.mkdir()
-    destination = release / f"Codex-Android-{value['releaseTag']}-full.apk"
+    destination = release / f"Codex-Native-{value['releaseTag']}-arm64-debug-full.apk"
     shutil.copyfile(artifact, destination)
     value.update(apk=destination.name, apkSha256=digest(destination), apkBytes=destination.stat().st_size,
         firstInstallTested=False,

@@ -1,0 +1,82 @@
+package com.ai.codex.nativechat;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/** A thread gets exactly one position, with pinned threads first and ungrouped history last. */
+final class SidebarRows {
+    private SidebarRows() { }
+    enum Kind { PROJECT, CHAT, HEADER, MORE_PROJECTS, MORE_CHATS, INFO }
+    record Row(Kind kind, String label, ProjectCatalog.Project project, ChatSession.ThreadInfo thread,
+               boolean nested) {
+        Row(Kind kind, String label) { this(kind, label, null, null, false); }
+    }
+
+    static List<Row> build(ChatSession.State state, String search, Set<String> expanded) {
+        var sections = state.projects();
+        String query = search.strip().toLowerCase(Locale.ROOT);
+        var roots = new HashMap<String, String>();
+        var projects = new HashMap<String, ProjectCatalog.Project>();
+        var matchingProjects = new HashSet<String>();
+        for (var item : sections.items()) {
+            projects.put(item.id(), item);
+            for (String path : item.roots()) roots.putIfAbsent(path, item.id());
+            if (!query.isEmpty() && (matches(item.name(), query)
+                    || item.roots().stream().anyMatch(path -> matches(path, query)))) matchingProjects.add(item.id());
+        }
+        var chats = new HashMap<String, List<Row>>();
+        var pinned = new ArrayList<Row>();
+        var pinnedProjects = new HashSet<String>();
+        var recent = new ArrayList<Row>();
+        for (var thread : state.history()) {
+            String id = thread.projectId().isEmpty() ? roots.get(thread.cwd()) : thread.projectId();
+            if (!query.isEmpty() && !matchingProjects.contains(id)
+                    && !matches(thread.title(), query) && !matches(thread.cwd(), query)) continue;
+            var project = projects.get(id);
+            if (thread.pinned()) {
+                pinned.add(new Row(Kind.CHAT, thread.title(), project, thread, false));
+                if (project != null) pinnedProjects.add(id);
+            } else if (project != null) {
+                chats.computeIfAbsent(id, k -> new ArrayList<>()).add(
+                        new Row(Kind.CHAT, thread.title(), project, thread, true));
+            } else recent.add(new Row(Kind.CHAT, thread.title(), null, thread, false));
+        }
+        var rows = new ArrayList<Row>();
+        if (!pinned.isEmpty()) {
+            rows.add(new Row(Kind.HEADER, "置顶"));
+            rows.addAll(pinned);
+        }
+        boolean hasSection = false;
+        for (var item : sections.items()) {
+            List<Row> children = chats.getOrDefault(item.id(), List.of());
+            if (!query.isEmpty() && !matchingProjects.contains(item.id()) && children.isEmpty()) continue;
+            if (!hasSection) rows.add(new Row(Kind.HEADER, "项目"));
+            hasSection = true;
+            rows.add(new Row(Kind.PROJECT, item.name(), item, null, false));
+            if (expanded.contains(item.id()) || !query.isEmpty()) {
+                rows.addAll(children);
+                if (children.isEmpty()) rows.add(new Row(Kind.INFO, pinnedProjects.contains(item.id())
+                        ? "会话已显示在置顶区" : "已加载的记录中没有对话"));
+            }
+        }
+        if (!sections.error().isEmpty()) rows.add(new Row(Kind.MORE_PROJECTS, sections.error()));
+        else if (sections.loading()) rows.add(new Row(Kind.INFO, "正在读取项目…"));
+        else if (sections.more()) rows.add(new Row(Kind.MORE_PROJECTS, "加载更多项目"));
+        if (!recent.isEmpty()) {
+            rows.add(new Row(Kind.HEADER, query.isEmpty() ? "历史对话" : "匹配的对话"));
+            rows.addAll(recent);
+        }
+        if (state.loadingHistory()) rows.add(new Row(Kind.INFO, "正在读取对话…"));
+        else if (state.moreHistory()) rows.add(new Row(Kind.MORE_CHATS, query.isEmpty() ? "加载更早的对话" : "搜索更早的对话"));
+        else if (rows.isEmpty()) rows.add(new Row(Kind.INFO, query.isEmpty() ? "还没有历史对话" : "没有匹配的对话"));
+        return List.copyOf(rows);
+    }
+
+    private static boolean matches(String value, String query) {
+        return value.toLowerCase(Locale.ROOT).contains(query);
+    }
+}

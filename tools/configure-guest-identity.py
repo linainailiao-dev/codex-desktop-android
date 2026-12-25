@@ -16,7 +16,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", args.user):
         parser.error("Invalid guest account name")
-    adb = ["adb", "-s", args.serial, "shell", "run-as", "com.ai.codex"]
+    adb = ["adb", "-s", args.serial, "shell", "run-as", "com.ai.ncode"]
     passwd = subprocess.check_output(adb + ["cat", "files/debian/etc/passwd"], text=True)
     entries = [line.split(":") for line in passwd.splitlines()]
     found = [row for row in entries if row[0] == args.user]

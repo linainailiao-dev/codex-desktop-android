@@ -11,6 +11,20 @@ import static org.junit.Assert.*;
 public final class CodexStartupLogTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test public void errorAfterLastPollIsShownWithoutSecretsOrPreviousStatus() throws Exception {
+        File log = temporary.newFile();
+        Files.writeString(log.toPath(), "{\"status\": \"verified\"}\n");
+        String previous = CodexStartupLog.readTail(log);
+        assertEquals("退出码 1", CodexStartupLog.withExitTail("退出码 1", previous));
+        Files.writeString(log.toPath(), "password=not-public\nValueError: invalid project root\n",
+                java.nio.file.StandardOpenOption.APPEND);
+        String detail = CodexStartupLog.withExitTail("退出码 1", CodexStartupLog.readTail(log));
+        assertTrue(detail.endsWith("ValueError: invalid project root"));
+        assertFalse(detail.contains("not-public"));
+        assertFalse(detail.contains("verified"));
+        assertEquals("退出码 1", CodexStartupLog.withExitTail("退出码 1", ""));
+    }
+
     @Test public void milestonesUseElapsedTimeAndResetStartsAFreshLaunch() {
         CodexStartupLog log = new CodexStartupLog();
         log.reset(1000);

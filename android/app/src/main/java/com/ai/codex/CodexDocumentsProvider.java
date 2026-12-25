@@ -93,8 +93,8 @@ public final class CodexDocumentsProvider extends DocumentsProvider {
                 switch (column) {
                     case Root.COLUMN_ROOT_ID: row.add(column, "codex-" + epoch()); break;
                     case Root.COLUMN_DOCUMENT_ID: row.add(column, id); break;
-                    case Root.COLUMN_TITLE: row.add(column, "Codex"); break;
-                    case Root.COLUMN_SUMMARY: row.add(column, ".codex 配置目录 · 切换前请安全退出桌面客户端"); break;
+                    case Root.COLUMN_TITLE: row.add(column, getContext().getString(R.string.codex_name)); break;
+                    case Root.COLUMN_SUMMARY: row.add(column, ".codex 配置目录 · 修改前请安全退出 Codex Native"); break;
                     case Root.COLUMN_FLAGS: row.add(column, Root.FLAG_SUPPORTS_CREATE | Root.FLAG_SUPPORTS_IS_CHILD); break;
                     case Root.COLUMN_MIME_TYPES: row.add(column, "*/*"); break;
                     case Root.COLUMN_ICON: row.add(column, R.drawable.codex_icon); break;

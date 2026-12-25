@@ -88,7 +88,8 @@ def copy(source, target):
     # sides are immutable public inputs; artifact downloads use regular files.
     try:
         os.link(source, target)
-    except OSError:
+    except (OSError, AttributeError, NotImplementedError):
+        # Android Python builds may omit os.link entirely.
         shutil.copyfile(source, target)
 
 

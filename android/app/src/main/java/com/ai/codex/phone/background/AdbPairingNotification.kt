@@ -10,7 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.ai.codex.CodexActivity
+import com.ai.codex.phone.EntryRoutes
 import com.ai.codex.R
 
 /**
@@ -62,7 +62,7 @@ object AdbPairingNotification {
         }
         val open = PendingIntent.getActivity(
             context, NOTIFICATION_ID,
-            Intent(context, CodexActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            EntryRoutes.openApp(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         context.getSystemService(NotificationManager::class.java).notify(

@@ -21,7 +21,21 @@ final class CodexDeviceSharedFiles {
     static ParcelFileDescriptor openInput(String path) throws Exception {
         String[] parts = DeviceFilePolicy.sharedComponents(path);
         if (parts.length == 0 || path.endsWith("/")) throw new DeviceCommandPolicy.Blocked("regular_file_required");
-        try (ParcelFileDescriptor directory = openParent(parts)) {
+        return openInput(ROOT, parts);
+    }
+
+    static ParcelFileDescriptor openProjectInput(File projects, String relative) throws Exception {
+        DeviceFilePolicy.checkComponents("/" + relative);
+        String[] parts = relative.split("/", -1);
+        for (String part : parts) {
+            if (part.isEmpty() || part.equals(".") || part.equals(".."))
+                throw new DeviceCommandPolicy.Blocked("invalid_file_path");
+        }
+        return openInput(projects.getPath(), parts);
+    }
+
+    private static ParcelFileDescriptor openInput(String root, String[] parts) throws Exception {
+        try (ParcelFileDescriptor directory = openParent(root, parts)) {
             return open(child(directory, parts[parts.length - 1]), OsConstants.O_RDONLY | OsConstants.O_NONBLOCK);
         }
     }
@@ -61,7 +75,7 @@ final class CodexDeviceSharedFiles {
         String[] parts = DeviceFilePolicy.sharedComponents(destination);
         String sourceName = new File(sourcePath).getName();
         try (ParcelFileDescriptor source = openInput(sourcePath);
-             ParcelFileDescriptor directory = openParent(parts)) {
+             ParcelFileDescriptor directory = openParent(ROOT, parts)) {
             if (parts.length == 0) return copyTo(source, child(directory, sourceName));
             String target = child(directory, parts[parts.length - 1]);
             StructStat existing = statIfPresent(target);
@@ -125,8 +139,8 @@ final class CodexDeviceSharedFiles {
         }
     }
 
-    private static ParcelFileDescriptor openParent(String[] parts) throws Exception {
-        ParcelFileDescriptor directory = openDirectory(ROOT);
+    private static ParcelFileDescriptor openParent(String root, String[] parts) throws Exception {
+        ParcelFileDescriptor directory = openDirectory(root);
         try {
             for (int index = 0; index < parts.length - 1; index++) {
                 try (ParcelFileDescriptor parent = directory) {

@@ -17,9 +17,11 @@ import com.termux.x11.DisplayRefreshRate;
 import android.widget.Toast;
 import com.termux.x11.CodexRuntimeService;
 import com.termux.x11.CodexDisplayActivity;
+import com.ai.codex.nativechat.NativeChatActivity;
+import com.ai.codex.nativechat.NativeChatService;
 
 /** Display host with a peer-credential checked IME endpoint. No text crosses this bridge. */
-public final class CodexActivity extends CodexDisplayActivity {
+public abstract class CodexActivity extends CodexDisplayActivity {
     private static final String ENVIRONMENT_RELEASES_URL =
             "https://github.com/JinShichang/codex-desktop-android/releases/latest";
     private static volatile boolean visible;
@@ -45,18 +47,21 @@ public final class CodexActivity extends CodexDisplayActivity {
     private CodexPostureController posture;
     private boolean desktopDisplayAllowed;
     private boolean redirecting;
+    private boolean phoneHostStarted;
+    private boolean openNative;
     private String pendingConnectorCallback;
     private final EnvironmentLaunchGate environmentLaunchGate = new EnvironmentLaunchGate();
     private androidx.appcompat.app.AlertDialog environmentDialog;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (resumeNativeFromShortcut(getIntent())) return;
         current = this;
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { showExitOptions(); }
         });
         CodexAndroidBridge.start(this);
-        com.ai.codex.phone.PhoneControl.get(this).startHost();
+        attachPhoneHost();
         acceptConnectorCallback(getIntent());
         // Ordinary phones keep the existing cursor-following canvas. A positively
         // identified foldable receives its keyboard default in updateFoldableLayout.
@@ -102,18 +107,38 @@ public final class CodexActivity extends CodexDisplayActivity {
         if (android.os.Build.VERSION.SDK_INT >= 35)
             getWindow().getDecorView().setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
         resumed = true;
-        com.ai.codex.phone.PhoneControl.get(this).getPrompts().attachActivity(this, this);
+        attachPhoneHost();
         visible = true;
         imeBridge.resume(this);
         urlBridge.resume(this);
         refreshDisplayPolicy();
     }
+    private void attachPhoneHost() {
+        if (com.ai.codex.nativechat.NativeChatService.currentActivity() != CodexDesktopActivity.class) return;
+        var control = com.ai.codex.phone.PhoneControl.get(this);
+        if (!phoneHostStarted) {
+            control.startHost();
+            phoneHostStarted = true;
+        }
+        if (resumed) control.getPrompts().attachActivity(this, this);
+    }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (resumeNativeFromShortcut(intent)) return;
         setIntent(intent);
         acceptConnectorCallback(intent);
         requestRuntimeLaunch();
         refreshDisplayPolicy();
+    }
+
+    private boolean resumeNativeFromShortcut(Intent intent) {
+        if (!Intent.ACTION_MAIN.equals(intent.getAction())
+                || NativeChatService.currentActivity() != NativeChatActivity.class) return false;
+        // A launcher shortcut cannot authorize interruption of an active turn.
+        startActivity(new Intent(this, NativeChatActivity.class));
+        Toast.makeText(this, "请从原生对话的「更多 → 切换到桌面版」安全切换。", Toast.LENGTH_LONG).show();
+        finish();
+        return true;
     }
     @Override public void onPause() {
         preferDisplayRefresh(false);
@@ -224,6 +249,7 @@ public final class CodexActivity extends CodexDisplayActivity {
         }
     }
     @Override protected void onRuntimeRetryRequested() {
+        attachPhoneHost();
         environmentLaunchGate.retry();
         refreshDisplayPolicy();
     }
@@ -295,18 +321,35 @@ public final class CodexActivity extends CodexDisplayActivity {
         }
     }
     @Override public void onBackPressed() { getOnBackPressedDispatcher().onBackPressed(); }
-    @Override protected void onRuntimeStopped() { com.ai.codex.phone.PhoneControl.get(this).onEngineStopped(); CodexDeviceFeatures.turnOffTorch(this); finishAndRemoveTask(); }
+    @Override protected void onRuntimeStopped() {
+        // An old desktop task may receive this callback after a native launch.
+        if (com.ai.codex.nativechat.NativeChatService.currentActivity() == CodexDesktopActivity.class) {
+            com.ai.codex.phone.PhoneControl.get(this).onEngineStopped();
+            CodexDeviceFeatures.turnOffTorch(this);
+        }
+        if (openNative && resumed) startActivity(new Intent(this, NativeChatActivity.class));
+        finishAndRemoveTask();
+    }
     private void showExitOptions() {
         android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
         if (insets != null && insets.isVisible(android.view.WindowInsets.Type.ime())) {
             getLorieView().setKeyboardVisible(false);
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("退出 Codex")
-                .setMessage("安全退出会结束正在运行的任务并清理临时文件。仅返回后台会继续运行。")
-                .setPositiveButton("安全退出", (dialog, which) -> startService(
-                        new Intent(this, CodexRuntimeService.class).setAction(CodexRuntimeService.ACTION_STOP)))
-                .setNeutralButton("返回后台", (dialog, which) -> moveTaskToBack(true))
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Codex 桌面版")
+                .setItems(new String[]{"切换到原生 Codex", "返回后台", "安全退出"}, (dialog, which) -> {
+                    if (which == 1) { moveTaskToBack(true); return; }
+                    boolean toNative = which == 0;
+                    new androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle(toNative ? "切换到原生 Codex？" : "安全退出？")
+                            .setMessage("将结束桌面版正在运行的任务并清理临时文件。")
+                            .setPositiveButton(toNative ? "继续切换" : "安全退出", (d, i) -> {
+                                openNative = toNative;
+                                startService(new Intent(this, CodexRuntimeService.class)
+                                        .setAction(CodexRuntimeService.ACTION_STOP));
+                            })
+                            .setNegativeButton("取消", null).show();
+                })
                 .setNegativeButton("取消", null).show();
     }
     private boolean isDesktopEnvironment() {

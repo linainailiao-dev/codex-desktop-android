@@ -1,6 +1,6 @@
 """Stage an existing keyring password for one-time Android Keystore import.
 
-Development only: adb must already be authorized and com.ai.codex debuggable.
+Development only: adb must already be authorized and com.ai.ncode debuggable.
 The password moves from the selected file to the app's private stdin; never argv,
 environment, console, shared storage, or a local temporary file.
 """
@@ -19,7 +19,7 @@ def staging_command(token):
 umask 077
 if [ ! -e no_backup ]; then mkdir no_backup; fi
 [ -d no_backup ] && [ ! -L no_backup ]
-[ "$(readlink -f no_backup)" = /data/user/0/com.ai.codex/no_backup ]
+[ "$(readlink -f no_backup)" = /data/user/0/com.ai.ncode/no_backup ]
 [ "$(stat -c %a no_backup)" = 700 ]
 [ "$(stat -c %u no_backup)" = "$(id -u)" ]
 directory=no_backup/codex-keyring
@@ -63,7 +63,7 @@ def main():
         if not password or len(password) > 8192 or 0 in password:
             raise ValueError("Invalid credential")
         command = staging_command(uuid.uuid4().hex)
-        result = subprocess.run(["adb", "-s", args.serial, "shell", "-T", "run-as", "com.ai.codex",
+        result = subprocess.run(["adb", "-s", args.serial, "shell", "-T", "run-as", "com.ai.ncode",
                                  "sh", "-c", shlex.quote(command)], input=password,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         if result.returncode:

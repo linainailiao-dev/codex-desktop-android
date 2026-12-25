@@ -153,7 +153,7 @@ def verify(archive, report_path, inventory_path):
     if (str(root) != report.get("rootAbsolute")
             or not re.fullmatch(r"\.rootfs-(?:proot-)?install-probe/files/\.codex-install/fresh/stages/rootfs-"
                                 r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/root", relative)
-            or root != PurePosixPath("/data/data/com.ai.codex/files") / relative):
+            or root != PurePosixPath("/data/data/com.ai.ncode/files") / relative):
         raise ValueError("Prepared root is outside its fixed private diagnostic stage")
     if not isinstance(members, list) or len(members) != report.get("members"):
         raise ValueError("Invalid member count")

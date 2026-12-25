@@ -15,6 +15,18 @@ Android 单元测试使用构建指南中的原生输入：
 gradle -p android -PcodexRuntimeJni=/absolute/native/runtime   -PcodexX11Jni=/absolute/native/x11   -PcodexTermuxAssets=/absolute/termux-assets :app:testDebugUnitTest
 ```
 
+原生聊天的 JVM 测试包含在上面的任务里。要额外运行 Android 控件、侧边栏、设置、系统文件选择器、输入法区域和生命周期测试，在相同构建参数下加上 `-PcodexNativeChatUiTests=true --tests 'com.ai.codex.nativechat.*' --tests 'com.ai.codex.picker.*'`。该选项仅为测试引入 Robolectric，首次运行需要下载相应的 Android 运行库。
+
+还可以用 JDK 17、Python 3 和本地 CLI 做独立联调。下面的探针在临时目录内设置 `HOME` 和 `CODEX_HOME`，以本机回环地址提供模拟的 Responses 服务，检查项目创建与重命名、配置读写、中文流式输出、历史续聊、中断、拒绝命令和单次批准写入临时文件。它检查模型请求中是否同时保留环境提示、用户指令与指定的思考强度。单独的临时目录只使用随机生成的无效测试密钥，验证 CLI 保存、重启与登出。真实浏览器授权、API 可用性和账单不在此测试范围内。
+
+```bash
+python3 -B tools/termux/native-chat/probe.py --cli "$(command -v codex)" --json /absolute/json-20260719.jar
+```
+
+探针还检查只读新对话、恢复对话后依次切换四种权限、切换前后用户配置文件一致，以及命令等待批准时更换下轮权限后仍能拒绝当前命令。完全访问只在空闲会话内测试，切回请求批准后才发送下一条消息。自动审核的线上判断不在测试范围内。
+
+Android 上的 `--cli` 应指向 APK 内嵌的原生 Codex 可执行文件。使用[原生聊天验收清单](../docs/native-chat.md#真机验收)补充签名、安装、系统权限和性能验证。
+
 `TrustedHttpsArtifactTest` 使用 JDK 自带本地 HTTPS 服务和测试证书，在单独的 Linux JVM 执行，不能用 Android 编译 API 代替 JDK。它验证下载缓存与 HTTPS 行为，与已删除的旧执行器无关。
 
 ```bash

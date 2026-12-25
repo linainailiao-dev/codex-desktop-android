@@ -46,8 +46,8 @@ public final class HardCrashInstrumentation extends Instrumentation {
         try {
             result.put("schema", "codex.real-hard-crash-test.v1").put("success", false)
                     .put("uid", Os.getuid()).put("package", target.getPackageName());
-            require("com.ai.codex".equals(target.getPackageName()) && Os.getuid() == target.getApplicationInfo().uid, "Wrong test target");
-            Intent launch = new Intent().setClassName("com.ai.codex", "com.ai.codex.CodexActivity")
+            require(com.ai.codex.BuildConfig.APPLICATION_ID.equals(target.getPackageName()) && Os.getuid() == target.getApplicationInfo().uid, "Wrong test target");
+            Intent launch = new Intent().setClassName(com.ai.codex.BuildConfig.APPLICATION_ID, "com.ai.codex.CodexActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ActivityOptions options = ActivityOptions.makeBasic(); options.setLaunchDisplayId(0);
             startActivitySync(launch, options.toBundle());
@@ -56,7 +56,7 @@ public final class HardCrashInstrumentation extends Instrumentation {
             int broker = before.getJSONObject("lastNativeSessionStatus").getInt("bootstrapPid");
             int runtime = -1;
             for (ActivityManager.RunningAppProcessInfo process : target.getSystemService(ActivityManager.class).getRunningAppProcesses()) {
-                if (process.uid == Os.getuid() && "com.ai.codex:runtime".equals(process.processName)) runtime = process.pid;
+                if (process.uid == Os.getuid() && (com.ai.codex.BuildConfig.APPLICATION_ID + ":runtime").equals(process.processName)) runtime = process.pid;
             }
             require(runtime > 0 && runtime != Os.getpid() && broker != Os.getpid(), "Wrong runtime identity");
             File directory = new File(files.getParentFile(), "com_ai_codex_exec");

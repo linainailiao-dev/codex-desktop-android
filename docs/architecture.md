@@ -7,11 +7,15 @@ flowchart LR
     A[Android 界面与生命周期] --> B[PRoot / Debian / Electron 桌面]
     B --> C[stdio 中继]
     C --> D[Android 同 UID 的 Termux CLI]
+    A --> N[Android 原生聊天]
+    N -->|app-server stdio| D
     D --> E[Termux Bash、Node、Python、Git]
     D --> F[Android MCP / 手机操控]
 ```
 
 ## 前端与后端
+
+「Codex Native」的安装 ID 为 `com.ai.ncode`，宿主类和 JNI 命名空间保留 `com.ai.codex`。普通点击打开桌面，长按快捷方式打开[原生聊天](native-chat.md)。这两个前端通过应用私有文件锁串行使用同一套配置。原版应用有自己的 UID 和目录。新版使用 X11 显示号 `:3`、音频端口 14713–14715 和本机 HTTP 兼容端口 3091。
 
 Debian 负责 Linux ARM64 桌面、X11、图形、输入法和钥匙串。选项目目录和混选聊天引用时，Electron 请求 Android 原生选择器返回原路径；其他文件对话框沿用上游行为。项目命令交给 Termux CLI 的 `app-server`，由它处理工具协议、进程和审批。「视图 → 打开终端」的本地终端另连 Termux Bash 的真实 PTY，共用应用 UID、项目目录和工具前缀。
 
@@ -25,7 +29,7 @@ Termux 模式不再自动注册桌面附带的 GNU `node_repl` MCP。迁移只�
 
 ## 目录和升级
 
-主用户的 Termux 根为应用私有目录 `/data/data/com.ai.codex/env`，程序位于 `env/usr`。原包前缀 `/data/data/com.termux/files` 与目标前缀长度一致，因此替换不会移动 ELF 内部偏移。多用户安装按实际应用目录计算前缀；这些路径不是对其他应用开放的共享目录。
+主用户的 Termux 根为应用私有目录 `/data/data/com.ai.ncode/env`，程序位于 `env/usr`。原包前缀 `/data/data/com.termux/files` 与目标前缀长度一致，因此替换不会移动 ELF 内部偏移。多用户安装按实际应用目录计算前缀；这些路径不是对其他应用开放的共享目录。
 
 现有 `files/debian/home/<用户>/.codex` 继续作为 `CODEX_HOME`。宿主传入稳定的物理路径，并将应用文件目录绑定到 Debian，使前后端看到相同配置和项目。不会自动删除旧环境、账号、项目或对话。DocumentsProvider 的逻辑 `.codex` 授权入口继续保留。
 

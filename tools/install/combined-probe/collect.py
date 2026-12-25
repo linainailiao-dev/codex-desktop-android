@@ -23,7 +23,7 @@ import subprocess
 import sys
 import uuid
 
-APP = "com.ai.codex"
+APP = "com.ai.ncode"
 FORMAT = "codex.inactive-integration.v1"
 MAGIC = (FORMAT + "\n").encode("ascii")
 XKB = "usr/share/X11/xkb"
@@ -348,7 +348,7 @@ def collect(args, output):
     uid, gid = int(initial[("U", "uid")]), int(initial[("U", "gid")])
     require((uid, gid) == (report["uid"], report["gid"]), "Actual app identity differs")
     app_path = initial[("P", "app")]
-    require(re.fullmatch(r"/data/user/[0-9]+/com\.ai\.codex", app_path), "Unexpected application data path")
+    require(re.fullmatch(r"/data/user/[0-9]+/com\.ai\.ncode", app_path), "Unexpected application data path")
     require(initial[("H", "descriptor")] == plan["descriptorSha256"], "Device fixture descriptor differs")
     journal_bytes = observed_blob(initial, "transaction", 2048)
     journal = text_lines(journal_bytes)
@@ -359,7 +359,7 @@ def collect(args, output):
     require(re.fullmatch(r"rootfs-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", journal[7]), "Unsafe stage identity")
     root = transaction + "/stages/" + journal[7] + "/root"
     require(identity(journal[8]) == snap["rootIdentity"], "Root journal identity differs")
-    prefixes = {app_path, "/data/data/com.ai.codex"} if app_path == "/data/user/0/com.ai.codex" else {app_path}
+    prefixes = {app_path, "/data/data/com.ai.ncode"} if app_path == "/data/user/0/com.ai.ncode" else {app_path}
     require(snap["root"] in {prefix + "/" + root for prefix in prefixes}
             and report["files"] in {prefix + "/" + files for prefix in prefixes}
             and report["noBackup"] in {prefix + "/" + fixture + "/noBackup" for prefix in prefixes}, "Reported paths do not match the derived fixture")

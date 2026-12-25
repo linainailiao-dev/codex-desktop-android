@@ -122,7 +122,7 @@ def main():
         shutil.copytree(source / 'plugins', stage / 'plugins')
 
     print('Acquire installed Linux ARM64 language engines', flush=True)
-    adb = ['adb', '-s', args.serial, 'exec-out', 'run-as', 'com.ai.codex']
+    adb = ['adb', '-s', args.serial, 'exec-out', 'run-as', 'com.ai.ncode']
     for remote, local in [
         ('usr/lib/chatgpt/resources/cua_node/bin/node', deps / 'node/bin/node'),
         ('usr/bin/python3.13', deps / 'python/bin/python3'),

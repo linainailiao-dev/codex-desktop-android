@@ -98,14 +98,14 @@ REPEATS=__REPEATS__
 DEADLINE=__DEADLINE__
 OBSERVE=__OBSERVE__
 async def main():
-    with urllib.request.urlopen('http://127.0.0.1:9223/json/list',timeout=3) as response:
+    with urllib.request.urlopen('http://127.0.0.1:19223/json/list',timeout=3) as response:
         targets=json.load(response)
     matches=[t for t in targets if t['id']==TARGET]
     if len(matches)!=1: raise RuntimeError('Explicit CDP target is missing or ambiguous')
     target=matches[0]
     if target['type']!='page' or target['url']!='app://-/index.html':
         raise RuntimeError('Explicit target is not the main application page')
-    if not target['webSocketDebuggerUrl'].startswith('ws://127.0.0.1:9223/devtools/page/'):
+    if not target['webSocketDebuggerUrl'].startswith('ws://127.0.0.1:19223/devtools/page/'):
         raise RuntimeError('Unexpected CDP endpoint')
     seq=0
     async with websockets.connect(target['webSocketDebuggerUrl'],open_timeout=4,max_size=16000000) as ws:

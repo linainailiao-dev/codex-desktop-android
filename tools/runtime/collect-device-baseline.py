@@ -60,7 +60,7 @@ def collect(read, expected_model, expected_serial):
         result["properties"][name] = value or None
         if not value:
             result["unavailable"].append(name)
-    uid_text = checked_text(read("run-as", "com.ai.codex", "id", "-u"), "Application UID")
+    uid_text = checked_text(read("run-as", "com.ai.ncode", "id", "-u"), "Application UID")
     if not uid_text.isdecimal():
         raise ValueError("Application UID is not numeric")
     uid = int(uid_text)
@@ -78,7 +78,7 @@ def collect(read, expected_model, expected_serial):
         "No free-slot budget is inferred from the UID count.")
     if result["effectiveGlobalPhantomLimit"] is None:
         result["unavailable"].append("effectiveGlobalPhantomLimit")
-    package = read("dumpsys", "package", "com.ai.codex")
+    package = read("dumpsys", "package", "com.ai.ncode")
     for label, pattern in (("versionCode", r"\bversionCode=(\d+)\b"),
                            ("versionName", r"\bversionName=([^\s]+)")):
         matches = set(re.findall(pattern, package["text"])) if package["code"] == 0 else set()
