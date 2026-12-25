@@ -21,9 +21,9 @@ This fork publishes source and native Android APKs. The native full package cont
 
 ## Proprietary client and private data
 
-The desktop full APK for this fork's 1.0.0.28 release includes a preconfigured Linux image and an adapted proprietary desktop client under separate distribution permission confirmed by the publisher. The source repository and the native full APK exclude these archives. The repository license grants no rights to redistribute OpenAI binaries, icons or other proprietary assets. Applicable third-party terms continue to apply. Account data, keys and personal files must stay out of all packages.
+The desktop full APK previously offered for 1.0.0.28 has been withdrawn from this fork's downloads. The source repository and the native full APK exclude the preconfigured Linux image and proprietary desktop client. The repository license grants no rights to redistribute OpenAI binaries, icons or other proprietary assets. Applicable third-party terms continue to apply. Account data, keys and personal files must stay out of all packages.
 
-The integration includes a compatibility shim that changes runtime behavior, including sandbox checks, and a version-specific workspace adapter that modifies a limited ASAR integration point. The desktop full APK for 1.0.0.28 uses client `26.1209.41427`. The adaptation flow retains the original archive and rejects unknown versions. The resulting installation must not be described as an unmodified client or as compatible with arbitrary future client updates.
+The integration includes a compatibility shim that changes runtime behavior, including sandbox checks, and a version-specific workspace adapter that modifies a limited ASAR integration point. The withdrawn desktop full APK for 1.0.0.28 used client `26.1209.41427`. The adaptation flow retains the original archive and rejects unknown versions. The resulting installation must not be described as an unmodified client or as compatible with arbitrary future client updates.
 
 These adaptations do not provide equivalent Linux namespace isolation. The keyboard bridge also attaches through the client's local debugger and installs DOM event listeners. See the [architecture](docs/architecture.md) and [security policy](SECURITY.md) for the execution and trust boundaries.
 
