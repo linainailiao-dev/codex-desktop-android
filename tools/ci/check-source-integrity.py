@@ -81,7 +81,7 @@ def main():
     for relative in REQUIRED:
         require(relative)
     for name in ("AppServer", "Protocol", "Timeline", "ChatSession", "UserRequest", "NativeEngine",
-                 "ChatSidebar", "SidebarRows", "ProjectCatalog", "ChatSettings", "SettingsSheet", "CodexAccount", "ChatAccess",
+                 "ChatSidebar", "SidebarRows", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
                  "NetworkNotice", "ChatImage", "ChatImageStrip", "ViewedImages", "CommandSummary",
                  "ShellPanel", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",

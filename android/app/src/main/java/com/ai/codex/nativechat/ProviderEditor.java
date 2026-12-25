@@ -39,7 +39,7 @@ final class ProviderEditor {
     private EditText url, token, headers, manual;
     private TextView keyHint, headerState, modelCount, fetch, feedback;
     private ImageButton eye;
-    private LinearLayout modelRows, headerPanel, manualPanel;
+    private LinearLayout modelRows, headerToggle, headerPanel, manualPanel;
     private android.widget.CheckBox removeHeaders;
     private Dialog picker;
     private boolean fetching, closed;
@@ -57,13 +57,12 @@ final class ProviderEditor {
             specs.putAll(old.specs());
         }
 
-        page.start(api ? old == null ? "添加渠道" : "编辑渠道" : old == null ? "添加账号" : "编辑账号", null);
-        page.section("基本信息");
-        var info = page.card();
-        label = page.field(info, "名称", api ? "为这个渠道取名" : "例如，工作账号",
+        if (old != null) page.start(api ? "编辑渠道" : "编辑账号");
+        else if (!api) page.start("添加 ChatGPT 账号");
+        else page.start(official ? "添加 OpenAI API Key" : "添加渠道");
+        label = page.field(page.content, api ? "渠道名称" : "账号名称", api ? "为这个渠道取名" : "例如，工作账号",
                 old != null ? old.label() : official && api ? "OpenAI API" : "", TEXT);
         if (api) {
-            page.row(info, 0, "兼容协议", "", "Responses", null);
             connection(official);
             customHeaders();
             models();
@@ -95,25 +94,14 @@ final class ProviderEditor {
     }
 
     private void connection(boolean official) {
-        page.section("连接");
-        var card = page.card();
-        url = page.field(card, "Base URL", "https://example.com/v1",
+        url = page.field(page.content, "Base URL", "https://example.com/v1",
                 old != null ? old.endpoint() : official ? OPENAI_URL : "", TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        var keyTitle = ui.row();
-        ui.pad(keyTitle, 15, 0, 9, 0);
-        keyTitle.addView(ui.label("API Key", 14, ui.ink, true), ui.flex());
-        var paste = ui.action("粘贴", ui.accent, 0, this::pasteKey);
-        paste.setFilterTouchesWhenObscured(true);
-        keyTitle.addView(paste);
-        card.addView(keyTitle, -1, -2);
-
-        // Keep the normal field styling, with a trailing eye inside the border.
-        var keyField = ui.column();
-        token = page.field(keyField, "API Key", "输入密钥", "", TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        page.note("使用 Responses 协议。请填写基础地址，不含末尾的 /responses。", false);
+        page.fieldHeader("API Key", "粘贴", this::pasteKey);
+        token = page.input("API Key", "输入密钥", "", TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         var box = new FrameLayout(page.host);
-        card.addView(box, token.getLayoutParams());
-        keyField.removeView(token);
-        ui.pad(token, 13, 11, 49, 11);
+        page.content.addView(box, -1, -2);
+        ui.pad(token, 16, 12, 52, 12);
         box.addView(token, -1, -2);
         eye = ui.icon(R.drawable.ic_channel_eye, "显示输入的密钥",
                 () -> reveal(token.getTransformationMethod() != null));
@@ -124,9 +112,7 @@ final class ProviderEditor {
         token.setOnFocusChangeListener((v, focused) -> {
             if (!focused && token.getTransformationMethod() == null) reveal(false);
         });
-        keyHint = ui.label("", 13, ui.muted, false);
-        ui.pad(keyHint, 16, 0, 15, 9);
-        card.addView(keyHint, -1, -2);
+        keyHint = page.note(page.content, "", false);
     }
 
     private void reveal(boolean show) {
@@ -155,47 +141,36 @@ final class ProviderEditor {
 
     private void customHeaders() {
         page.section("连接选项");
-        var card = page.card();
-        var toggle = ui.row();
-        toggle.setMinimumHeight(ui.dp(49));
-        toggle.setBackground(ui.ripple(0, 15));
-        toggle.setFocusable(true);
-        ui.pad(toggle, 16, 0, 14, 0);
-        toggle.addView(ui.label("请求头（可选）", 16, ui.ink, true), ui.flex());
+        var arrow = page.chevron();
+        headerToggle = page.item(page.content, () -> toggleHeaders(arrow));
+        headerToggle.addView(ui.label("请求头（可选）", 16, ui.ink, true), ui.flex());
         headerState = ui.label("", 13, ui.muted, false);
         ui.pad(headerState, 4, 0, 8, 0);
-        toggle.addView(headerState);
-        var arrow = page.icon(R.drawable.ic_chat_chevron, 18, ui.muted);
-        toggle.addView(arrow, ui.dp(18), ui.dp(18));
-        card.addView(toggle, -1, -2);
+        headerToggle.addView(headerState);
+        arrow.setRotation(0);
+        headerToggle.addView(arrow, ui.dp(19), ui.dp(19));
+        headerToggle.setStateDescription("已折叠");
         headerPanel = ui.column();
         headers = page.field(headerPanel, "每行一个请求头", "X-Project: example", "", MULTILINE);
         headers.setMinLines(2);
         headers.setGravity(Gravity.TOP | Gravity.START);
         if (old != null && old.hasHeaders()) {
-            removeHeaders = new android.widget.CheckBox(page.host);
-            removeHeaders.setText("清除已保存的请求头");
-            removeHeaders.setTextColor(ui.ink);
-            removeHeaders.setTextSize(14);
-            removeHeaders.setSaveEnabled(false);
-            removeHeaders.setFilterTouchesWhenObscured(true);
+            removeHeaders = page.check(headerPanel, "清除已保存的请求头", false);
             removeHeaders.setOnCheckedChangeListener((button, checked) -> {
                 invalidateRequest();
                 updateHints();
             });
-            var p = new LinearLayout.LayoutParams(-1, -2);
-            p.setMargins(ui.dp(13), 0, ui.dp(13), ui.dp(6));
-            headerPanel.addView(removeHeaders, p);
         }
         headerPanel.setVisibility(View.GONE);
-        card.addView(headerPanel, -1, -2);
-        toggle.setOnClickListener(v -> {
-            boolean open = headerPanel.getVisibility() != View.VISIBLE;
-            if (!open && headers.hasFocus()) hideKeyboard();
-            headerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
-            arrow.setRotation(open ? 180 : 0);
-            toggle.setStateDescription(open ? "已展开" : "已折叠");
-        });
+        page.content.addView(headerPanel, -1, -2);
+    }
+
+    private void toggleHeaders(View arrow) {
+        boolean open = headerPanel.getVisibility() != View.VISIBLE;
+        if (!open && headers.hasFocus()) hideKeyboard();
+        headerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+        arrow.setRotation(open ? 180 : 0);
+        headerToggle.setStateDescription(open ? "已展开" : "已折叠");
     }
 
     private boolean sameEndpoint() {
@@ -212,8 +187,8 @@ final class ProviderEditor {
         if (closed) return;
         boolean same = sameEndpoint();
         token.setHint(same ? "••••••••" : "输入密钥");
-        keyHint.setText(same ? "已保存，留空则不修改" : old == null
-                ? "填写基础地址，不含 /responses。" : "更改地址后请重新输入密钥，原请求头不会沿用。");
+        keyHint.setVisibility(old == null ? View.GONE : View.VISIBLE);
+        keyHint.setText(same ? "密钥已保存，留空则不修改。" : "更改地址后请重新输入密钥，原请求头不会沿用。");
         boolean stored = same && old.hasHeaders();
         if (removeHeaders != null) removeHeaders.setVisibility(stored ? View.VISIBLE : View.GONE);
         headers.setEnabled(!clearing());
@@ -223,26 +198,12 @@ final class ProviderEditor {
 
     private void models() {
         modelCount = page.section("");
-        var card = page.card();
-        fetch = ui.action("获取模型", ui.ink, 0, this::discover);
-        fetch.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        fetch.setTextSize(16);
+        fetch = page.action("获取模型", ui.accent, this::discover);
         fetch.setFilterTouchesWhenObscured(true);
-        ui.pad(fetch, 16, 7, 14, 7);
-        ui.adorn(fetch, R.drawable.ic_channel_cloud, true);
-        fetch.setCompoundDrawablePadding(ui.dp(15));
-        card.addView(fetch, -1, ui.dp(52));
-        feedback = ui.label("", 13, ui.danger, false);
+        feedback = page.note(page.content, "", true);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setVisibility(View.GONE);
-        ui.pad(feedback, 16, 0, 16, 7);
-        card.addView(feedback, -1, -2);
-        modelRows = ui.column();
-        card.addView(modelRows, -1, -2);
-        for (var id : ids) appendRow(id);
-        updateCount();
-
-        page.add(card, R.drawable.ic_chat_plus, "手动添加", () -> {
+        page.action("手动添加", ui.accent, () -> {
             manualPanel.setVisibility(View.VISIBLE);
             manual.requestFocus();
             manual.post(() -> {
@@ -256,12 +217,16 @@ final class ProviderEditor {
         manual.setMinLines(2);
         manual.setGravity(Gravity.TOP | Gravity.START);
         var buttons = ui.row();
-        ui.pad(buttons, 14, 0, 14, 9);
+        ui.pad(buttons, 0, 5, 0, 5);
         buttons.addView(ui.action("取消", ui.muted, 0, this::closeManual), ui.flex());
         buttons.addView(ui.action("添加", ui.accent, ui.tint, this::addManual), ui.flex());
         manualPanel.addView(buttons);
         manualPanel.setVisibility(View.GONE);
-        card.addView(manualPanel, -1, -2);
+        page.content.addView(manualPanel, -1, -2);
+        modelRows = ui.column();
+        page.content.addView(modelRows, -1, -2);
+        for (var id : ids) appendRow(id);
+        updateCount();
     }
 
     private void appendRow(String modelId) {
@@ -271,9 +236,9 @@ final class ProviderEditor {
         if (alias) details.add(modelId);
         if (spec.context() > 0) details.add("上下文 " + spec.context());
         if (spec.reasoning()) details.add("思考");
-        var row = page.row(modelRows, R.drawable.ic_channel_chip, alias ? spec.name() : modelId,
+        var row = page.row(modelRows, alias ? spec.name() : modelId,
                 String.join(" · ", details), "", null);
-        ui.pad(row, 16, 4, 6, 4);
+        ui.pad(row, 16, 8, 6, 8);
         var remove = ui.icon(R.drawable.ic_chat_close, "移除模型 " + modelId, () -> {
             ids.remove(modelId);
             specs.remove(modelId);
@@ -281,7 +246,7 @@ final class ProviderEditor {
             updateCount();
         });
         remove.setColorFilter(ui.muted);
-        row.addView(remove, ui.dp(44), ui.dp(44));
+        row.addView(remove, ui.dp(48), ui.dp(48));
     }
 
     private void updateCount() {
@@ -356,7 +321,11 @@ final class ProviderEditor {
         fetching = busy;
         fetch.setText(busy ? "正在获取模型…" : "获取模型");
         ui.enable(fetch, !busy);
-        page.enableSave(!busy && owner.state().canSwitchProvider());
+        updateSave();
+    }
+
+    void updateSave() {
+        page.enableSave(!fetching && owner.state().canSwitchProvider());
     }
 
     private String validatedUrl() {
@@ -376,7 +345,7 @@ final class ProviderEditor {
             return new ProviderSecrets(value, fields);
         } catch (IllegalArgumentException bad) {
             if (headerPanel.getVisibility() != View.VISIBLE)
-                ((LinearLayout) headerPanel.getParent()).getChildAt(0).performClick();
+                headerToggle.performClick();
             error(headers, bad.getMessage());
             return null;
         }

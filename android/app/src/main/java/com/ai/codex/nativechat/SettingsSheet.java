@@ -3,19 +3,14 @@ package com.ai.codex.nativechat;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
-import android.graphics.Insets;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
 import com.ai.codex.AndroidToolsActivity;
 import com.ai.codex.BuildConfig;
 import com.ai.codex.R;
@@ -27,6 +22,7 @@ final class SettingsSheet {
     private final ChatStyle ui;
     private Dialog dialog;
     private AlertDialog child;
+    private SettingsLayout page;
     private LinearLayout content;
     private ScrollView scroll;
     private ChatSession.State state;
@@ -44,48 +40,22 @@ final class SettingsSheet {
         state = current;
         dialog = new Dialog(host, ui.dark ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
-        Window window = dialog.getWindow();
-        window.setDecorFitsSystemWindows(false);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        LinearLayout page = ui.column();
-        page.setBackgroundColor(ui.paper);
-        LinearLayout top = ui.row();
-        top.addView(ui.icon(R.drawable.ic_chat_back, "返回对话", this::close));
-        top.addView(ui.label("设置", 20, ui.ink, true), ui.flex());
-        top.addView(ui.icon(R.drawable.ic_chat_refresh, "刷新设置", this::refresh));
-        page.addView(top, -1, ui.dp(56));
-        scroll = new ScrollView(host);
+        page = new SettingsLayout(ui);
+        page.title("设置", "返回对话", this::close);
+        page.top.addView(ui.icon(R.drawable.ic_chat_refresh, "刷新设置", this::refresh));
         content = ui.column();
-        ui.pad(content, 16, 4, 16, 40);
-        scroll.addView(content, -1, -2);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        page.setOnApplyWindowInsetsListener((v, system) -> {
-            Insets bar = system.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.ime());
-            int extra = Math.max(0, (v.getWidth() - bar.left - bar.right - ui.dp(680)) / 2);
-            v.setPadding(bar.left + extra, bar.top, bar.right + extra, bar.bottom);
-            return system;
-        });
-        page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l != or - ol) v.requestApplyInsets();
-        });
-        dialog.setContentView(page);
+        scroll = page.scroll(content);
         dialog.setOnDismissListener(d -> {
             if (d == dialog) {
                 dialog = null;
+                page = null;
                 content = null;
                 scroll = null;
                 unsavedPrompt = null;
                 state = null;
             }
         });
-        dialog.show();
-        window.setLayout(-1, -1);
-        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (window.getInsetsController() != null)
-            window.getInsetsController().setSystemBarsAppearance(ui.dark ? 0 : bars, bars);
-        page.requestApplyInsets();
+        page.show(dialog);
         render();
         refresh();
     }
@@ -163,43 +133,12 @@ final class SettingsSheet {
         target.post(() -> { if (target == scroll) target.scrollTo(0, position); });
     }
 
-    private void section(String title) {
-        TextView label = ui.label(title, 14, ui.muted, true);
-        ui.pad(label, 4, 18, 4, 8);
-        content.addView(label);
-    }
+    private void section(String title) { page.section(content, title); }
 
-    private void hint(String message, boolean error) {
-        TextView view = ui.label(message, 13, error ? ui.danger : ui.muted, false);
-        ui.pad(view, 5, 7, 5, 4);
-        content.addView(view);
-    }
+    private void hint(String message, boolean error) { page.note(content, message, error); }
 
     private void row(String title, String summary, boolean enabled, Runnable click) {
-        var row = ui.row();
-        row.setBackground(ui.ripple(ui.surface, 16));
-        ui.pad(row, 16, 12, 14, 12);
-        row.setMinimumHeight(ui.dp(56));
-        var text = ui.column();
-        text.addView(ui.label(title, 16, ui.ink, true));
-        if (!summary.isBlank()) {
-            var detail = ui.label(summary, 13, ui.muted, false);
-            ui.pad(detail, 0, 3, 0, 0);
-            text.addView(detail);
-        }
-        row.addView(text, ui.flex());
-        var arrow = new android.widget.ImageView(host);
-        arrow.setImageResource(R.drawable.ic_chat_chevron);
-        arrow.setColorFilter(ui.muted);
-        arrow.setRotation(-90);
-        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(arrow, ui.dp(19), ui.dp(19));
-        row.setFocusable(true);
-        row.setOnClickListener(v -> click.run());
-        ui.enable(row, enabled);
-        var params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = ui.dp(4);
-        content.addView(row, params);
+        ui.enable(page.row(content, title, summary, "", click), enabled);
     }
 
     private void show(AlertDialog.Builder builder) {

@@ -8,7 +8,7 @@
 
 适用于 **Android 11 及以上的 ARM64 手机**，建议预留 2 GB 内部存储空间。
 
-1. 打开[下载页](https://github.com/linainailiao-dev/codex-desktop-android/releases/latest)，点「下载 Codex Native 原生完整版 APK」。1.0.0.28 约 264 MiB，首次安装和升级都用这一个文件。
+1. 打开[下载页](https://github.com/linainailiao-dev/codex-desktop-android/releases/latest)，点「下载 Codex Native 原生完整版 APK」。1.0.0.29 约 264 MiB，首次安装和升级都用这一个文件。
 2. 在手机「文件管理 → 下载」里点 APK，按系统提示安装。如需允许安装未知应用，请先确认来源，仅给当前浏览器或文件管理器授权。
 3. 安装包内置 Codex CLI 和 Termux 运行环境。无需下载源码、安装上游应用或另装桌面镜像。
 
@@ -16,9 +16,11 @@
 
 ## 界面预览
 
-| 对话首页 | 项目与会话 | 模型与供应商 | 设置 |
+| 对话首页 | 项目与会话 | 模型与供应商（旧版） | 设置 |
 | :---: | :---: | :---: | :---: |
 | [![新建对话、最近会话和输入栏](img/native/home.png)](img/native/home.png) | [![在项目下查看运行中的会话](img/native/sidebar.png)](img/native/sidebar.png) | [![管理订阅、官方 API 和自定义渠道](img/native/providers.png)](img/native/providers.png) | [![配置模型、指令和 Android 工具](img/native/settings.png)](img/native/settings.png) |
+
+从 1.0.0.29 起，「模型与供应商」与设置页采用相同的分组列表，当前渠道标有「当前」。第三张图保留旧版界面供参考。
 
 点击图片查看大图。预览图由实机截图经图像工具打码生成，账号、项目名和会话内容已隐藏，部分界面细节可能与实机略有差异。
 

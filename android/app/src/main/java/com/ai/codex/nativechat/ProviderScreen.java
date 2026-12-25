@@ -7,15 +7,9 @@ import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.PersistableBundle;
-import android.view.Gravity;
-import android.view.View;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import com.ai.codex.R;
 import java.util.List;
 
@@ -33,7 +27,7 @@ final class ProviderScreen {
     private boolean modelPage, openBrowser, writing;
     private String checking = "", checkText = "";
     private boolean checkFailed;
-    private long checkId;
+    private long checkId, renderId;
 
     ProviderScreen(NativeChatActivity host, ChatStyle ui) {
         this.host = host;
@@ -56,20 +50,9 @@ final class ProviderScreen {
                 return writing || super.dispatchTouchEvent(event);
             }
         };
-        var window = dialog.getWindow();
-        window.setDecorFitsSystemWindows(false);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        dialog.setContentView(page.root);
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(d -> { if (d == dialog) close(); });
-        dialog.show();
-        window.setLayout(-1, -1);
-        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (window.getInsetsController() != null)
-            window.getInsetsController().setSystemBarsAppearance(ui.dark ? 0 : bars, bars);
-        page.root.requestApplyInsets();
+        page.show(dialog);
         render(0);
     }
 
@@ -104,7 +87,7 @@ final class ProviderScreen {
         } else close();
     }
 
-    private void show(AlertDialog.Builder builder) {
+    void show(AlertDialog.Builder builder) {
         if (child != null) child.dismiss();
         child = builder.create();
         child.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -125,25 +108,27 @@ final class ProviderScreen {
         if (old.profiles().equals(next.profiles()) && old.account().equals(next.account())
                 && old.models() == next.models() && old.loadingModels() == next.loadingModels()
                 && old.settings().equals(next.settings()) && old.canSwitchProvider() == next.canSwitchProvider()
-                && old.phase() == next.phase() && old.model().equals(next.model())) return;
+                && old.anyWorking() == next.anyWorking() && old.phase() == next.phase() && old.model().equals(next.model())) return;
         if (!old.account().signedIn() && next.account().signedIn() && next.ready() && next.models().isEmpty())
             host.act(ChatSession::loadModels);
-        if (!writing && editor == null && !modelPage) {
-            render(page.scroll.getScrollY());
-        }
+        if (writing) return;
+        if (editor != null) editor.updateSave();
+        else if (!modelPage) render(page.scroll.getScrollY());
     }
 
     private void render(int scrollY) {
         var entry = state.profiles().find(channel);
         if (channel.isEmpty()) list();
         else if (entry == null) {
-            page.start("模型", null);
+            page.start("模型与供应商");
             if (state.profiles().error()) page.note(state.profiles().notice(), true);
             else page.note("正在读取渠道…", false);
         } else detail(entry);
         var surface = page;
+        long revision = ++renderId;
         if (scrollY > 0) surface.scroll.post(() -> {
-            if (page == surface && editor == null && !modelPage) surface.scroll.scrollTo(0, scrollY);
+            if (page == surface && revision == renderId && editor == null && !modelPage)
+                surface.scroll.scrollTo(0, scrollY);
         });
     }
 
@@ -154,39 +139,62 @@ final class ProviderScreen {
     }
 
     private void list() {
-        page.start("模型", null);
+        page.start("模型与供应商");
+        var refresh = ui.icon(R.drawable.ic_chat_refresh, "刷新账号和模型", this::refresh);
+        ui.enable(refresh, !state.account().reading() && !state.account().busy() && !state.settings().loading()
+                && !state.loadingModels() && state.account().login() == null);
+        page.top.addView(refresh);
         if (state.profiles().error()) page.note(state.profiles().notice(), true);
-        if (state.anyWorking()) page.note("任务运行时可查看渠道，全部结束后可切换账号。", false);
+        if (state.anyWorking()) page.note("有任务正在运行，全部结束后可添加或切换渠道。", false);
+        else if (state.account().login() != null) page.note("请先完成或取消当前账号的登录。", false);
         page.section("订阅");
-        var subscriptions = page.card();
         for (var item : state.profiles().entries()) {
             if (item.api()) continue;
             var account = state.account();
             boolean current = active(item);
-            boolean login = current && account.loaded() && account.required() && !account.signedIn()
-                    && state.settings().provider().equals("openai");
-            String info = current && account.signedIn() ? account.title()
-                    : item.primary() ? "ChatGPT 官方订阅 · 原有账号" : "ChatGPT";
-            if (current && !state.settings().provider().equals("openai")) info = state.settings().provider();
-            page.entry(subscriptions, title(item), info, current, login
-                    ? account.login() == null ? "登录" : "继续登录" : "", () -> visit(item));
+            String info = item.primary() ? "ChatGPT 原有账号" : "ChatGPT";
+            if (current) {
+                if (!state.settings().provider().equals("openai")) info = state.settings().provider();
+                else if (account.login() != null) info = "继续登录 ChatGPT";
+                else if (account.loaded() && account.required() && !account.signedIn()) info = "点此登录 ChatGPT";
+                else info = account.title();
+            }
+            entry(item, info);
         }
-        page.add(subscriptions, R.drawable.ic_chat_plus, "添加 ChatGPT 账号", () -> edit(null, false, false));
+        add("添加 ChatGPT 账号", "使用浏览器或设备码登录", false, false);
         page.section("官方 API");
-        var official = page.card();
         for (var item : state.profiles().entries())
-            if (OPENAI_URL.equals(item.endpoint())) apiRow(official, item);
-        page.add(official, R.drawable.ic_chat_plus, "添加 OpenAI API Key", () -> edit(null, true, true));
+            if (OPENAI_URL.equals(item.endpoint())) apiRow(item);
+        add("添加 OpenAI API Key", "连接 OpenAI 官方接口", true, true);
         page.section("自定义");
-        var custom = page.card();
         for (var item : state.profiles().entries())
-            if (item.api() && !OPENAI_URL.equals(item.endpoint())) apiRow(custom, item);
-        page.add(custom, R.drawable.ic_chat_plus, "添加渠道", () -> edit(null, true, false));
+            if (item.api() && !OPENAI_URL.equals(item.endpoint())) apiRow(item);
+        add("添加渠道", "连接兼容 Responses API 的供应商", true, false);
     }
 
-    private void apiRow(LinearLayout card, Entry item) {
-        page.entry(card, item.label(), "Responses · " + item.modelIds().size() + " 个模型",
-                active(item), "", () -> visit(item));
+    private void refresh() {
+        host.act(s -> {
+            s.settings.refresh();
+            s.account.refresh();
+            if (s.state().profiles().api() || s.account.state().signedIn() || !s.account.state().required())
+                s.loadModels();
+        });
+    }
+
+    private void entry(Entry item, String info) {
+        boolean current = active(item);
+        if (current && (item.api() || state.account().signedIn()) && !state.model().isBlank())
+            info += " · " + state.model();
+        page.row(title(item), info, current ? "当前" : "", () -> visit(item));
+    }
+
+    private void apiRow(Entry item) {
+        entry(item, Uri.parse(item.endpoint()).getHost() + " · " + item.modelIds().size() + " 个模型");
+    }
+
+    private void add(String label, String detail, boolean api, boolean official) {
+        var row = page.row(label, detail, "", () -> edit(null, api, official));
+        ui.enable(row, state.canSwitchProvider());
     }
 
     private void visit(Entry entry) {
@@ -216,16 +224,12 @@ final class ProviderScreen {
 
     private void detail(Entry item) {
         boolean active = active(item);
-        page.start("", item.primary() ? null : () -> edit(item, item.api(), OPENAI_URL.equals(item.endpoint())));
-        var row = ui.row();
-        ui.pad(row, 6, 7, 5, 7);
-        row.addView(page.avatar(title(item), 53));
-        String sub = item.api() ? Uri.parse(item.endpoint()).getHost()
-                : active && state.account().signedIn() ? state.account().title() : item.type();
-        page.text(row, title(item), (active ? "当前使用 · " : "") + sub);
-        page.content.addView(row, -1, -2);
+        page.start(title(item));
+        if (!item.primary()) page.edit(item.api() ? "编辑渠道" : "编辑账号",
+                () -> edit(item, item.api(), OPENAI_URL.equals(item.endpoint())));
         if (state.profiles().error()) page.note(state.profiles().notice(), true);
         if (active && state.phase() == ChatSession.Phase.CONNECTING) page.note("正在连接…", false);
+        else if (state.anyWorking()) page.note("有任务正在运行，全部结束后可修改渠道设置。", false);
         if (!active) {
             page.primary("使用此" + (item.api() ? "渠道" : "账号"), () -> switchTo(item, null));
             page.enableSave(state.canSwitchProvider());
@@ -238,31 +242,19 @@ final class ProviderScreen {
         if (show) models(item);
         if (!item.primary() && (item.api() || active && state.account().loaded() && !state.account().signedIn()
                 && !state.account().reading() && state.account().login() == null)) {
-            page.destructive(item.api() ? "删除渠道" : "移除账号", () -> remove(item));
+            page.action(item.api() ? "删除渠道" : "移除账号", ui.danger, () -> remove(item));
         }
     }
 
-    private void metric(LinearLayout row, String value, String title) {
-        var box = ui.column();
-        box.addView(ui.label(value, 20, ui.ink, true));
-        box.addView(ui.label(title, 13, ui.muted, false));
-        row.addView(box, ui.flex());
-    }
-
     private void api(Entry item) {
-        var stats = ui.row();
-        ui.pad(stats, 7, 10, 0, 3);
-        metric(stats, String.valueOf(item.modelIds().size()), "模型");
-        metric(stats, "Responses", "协议");
-        page.content.addView(stats, -1, -2);
-        page.section("连接");
-        var card = page.card();
-        page.row(card, R.drawable.ic_channel_link, "Base URL", item.endpoint(), "", null);
-        page.row(card, R.drawable.ic_channel_key, "API Key", "", "已保存",
+        page.section(active(item) ? "连接 · 当前渠道" : "连接");
+        page.row("Base URL", item.endpoint(), "", null);
+        page.row("API Key", item.hasHeaders() ? "已保存密钥和请求头" : "已保存", "",
                 () -> edit(item, true, OPENAI_URL.equals(item.endpoint())));
-        page.row(card, R.drawable.ic_channel_probe, checking.equals(item.id()) ? "正在连接…" : "测试连接",
-                "", "", () -> check(item));
-        if (!checkText.isBlank()) page.note(checkText, checkFailed);
+        var test = page.row(checking.equals(item.id()) ? "正在连接…" : "测试连接",
+                checkText.isBlank() ? "读取此渠道的模型列表" : checkFailed ? "" : checkText, "", () -> check(item));
+        ui.enable(test, checking.isEmpty());
+        if (checkFailed && !checkText.isBlank()) page.note(checkText, true);
     }
 
     private void check(Entry item) {
@@ -283,29 +275,32 @@ final class ProviderScreen {
     private void models(Entry item) {
         var models = active(item) ? state.models() : ProviderProfiles.catalog(item, List.of());
         page.section("模型 · " + models.size());
-        var card = page.card();
         if (models.isEmpty()) {
-            page.add(card, R.drawable.ic_chat_refresh, state.loadingModels() ? "正在读取模型…" : "重新获取模型",
-                    () -> host.act(ChatSession::loadModels));
+            var retry = page.action(state.loadingModels() ? "正在读取模型…" : "重新获取模型",
+                    ui.accent, () -> host.act(ChatSession::loadModels));
+            ui.enable(retry, !state.loadingModels());
             return;
         }
         String configured = active(item) ? state.settings().get(ChatSettings.MODEL) : "";
         var current = active(item) ? state.currentModel() : null;
         for (var model : models) {
             var spec = item.spec(model.id());
-            String info = model.id() + (spec.context() == 0 ? "" : " · 上下文 " + ProviderModelForm.tokens(spec.context()))
-                    + (model.efforts().isEmpty() ? "" : " · 思考");
+            String label = model.name().isBlank() ? model.id() : model.name();
+            var info = new java.util.StringJoiner(" · ");
+            if (!label.equals(model.id())) info.add(model.id());
+            if (spec.context() > 0) info.add("上下文 " + ProviderModelForm.tokens(spec.context()));
+            if (!model.efforts().isEmpty()) info.add("支持思考强度");
             boolean selected = active(item) && (configured.isEmpty() ? model.preferred() : configured.equals(model.id()));
-            page.row(card, R.drawable.ic_channel_chip, model.name().isBlank() ? model.id() : model.name(),
-                    info, model.equals(current) ? (selected ? "当前 · 默认" : "当前") : selected ? "默认" : "", () -> {
-                        if (writing) return;
-                        detailY = page.scroll.getScrollY();
-                        modelPage = true;
-                        new ProviderModelForm(page, this, item, model, selected);
-                    });
+            String status = model.equals(current) ? (selected ? "当前 · 默认" : "当前") : selected ? "默认" : "";
+            page.row(label, info.toString(), status, () -> {
+                if (writing) return;
+                detailY = page.scroll.getScrollY();
+                modelPage = true;
+                new ProviderModelForm(page, this, item, model, selected);
+            });
         }
         if (active(item) && !item.api())
-            page.add(card, R.drawable.ic_chat_reset, "跟随后端默认模型", () -> {
+            page.action("跟随后端默认模型", ui.accent, () -> {
                 if (!canModify()) return;
                 String version = state.settings().version();
                 host.act(s -> s.saveModel(version, "", ""));
@@ -316,26 +311,25 @@ final class ProviderScreen {
 
     private void accountRows(CodexAccount.State account, ChatSettings.State config) {
         boolean enable = state.settingsReady() && config.loaded() && !config.loading() && !account.reading();
-        page.section("账号");
-        var card = page.card();
+        page.section("当前账号");
         if (!account.status().isEmpty()) page.note(account.status(), account.failed());
         if (state.profiles().active().primary() && (config.providers().size() > 1 || !config.provider().equals("openai"))) {
-            var row = page.row(card, R.drawable.ic_chat_settings, "原有配置中的服务商", config.provider(), "", this::provider);
+            var row = page.row("原有配置中的服务商", config.provider(), "", this::provider);
             ui.enable(row, enable && config.canChangeProvider() && account.login() == null);
         }
         var pendingLogin = account.login();
         if (pendingLogin != null) {
             if (!pendingLogin.code().isEmpty()) {
-                page.row(card, R.drawable.ic_chat_copy, pendingLogin.code(), "仅在自己发起的官方登录页面输入",
+                page.row(pendingLogin.code(), "仅在自己发起的官方登录页面输入",
                         "复制", () -> copyCode(pendingLogin));
             }
-            page.add(card, R.drawable.ic_channel_link, "在浏览器中继续登录", () -> launch(pendingLogin));
-            page.add(card, R.drawable.ic_chat_close, "取消登录", () -> host.act(s -> s.account.cancel()));
+            page.action("在浏览器中继续登录", ui.accent, () -> launch(pendingLogin));
+            page.action("取消登录", ui.danger, () -> host.act(s -> s.account.cancel()));
         } else if (account.signedIn()) {
             String details = String.join("  ", account.planName(), account.workspace()).strip();
-            page.row(card, R.drawable.ic_chat_profile, account.title(), details, "", null);
-            page.row(card, R.drawable.ic_chat_history, "剩余额度", QuotaDialog.summary(account), "", host::quota);
-            var signOut = page.row(card, 0, "退出登录", "", "", () -> show(ui.dialog("退出当前账号？")
+            page.row(account.title(), details, "", null);
+            page.row("剩余额度", QuotaDialog.summary(account), "", host::quota);
+            var signOut = page.action("退出登录", ui.danger, () -> show(ui.dialog("退出当前账号？")
                     .setMessage(state.profiles().active().primary() ? "原有账号与桌面版共用登录。退出后需要重新登录。"
                             : "其他账号和会话记录会保留。退出后可移除这个账号。")
                     .setNegativeButton("取消", null).setPositiveButton("退出", (d, i) -> host.act(s -> {
@@ -343,14 +337,14 @@ final class ProviderScreen {
                     }))));
             ui.enable(signOut, enable);
         } else if (!account.loaded()) {
-            page.row(card, R.drawable.ic_chat_refresh, account.reading() ? "正在读取账号…" : "重新读取账号",
+            page.row(account.reading() ? "正在读取账号…" : "重新读取账号",
                     "", "", () -> host.act(s -> s.account.refresh()));
         } else if (!config.provider().equals("openai") || "api".equals(config.get("forced_login_method"))) {
-            page.row(card, R.drawable.ic_channel_key, "当前配置未开启 ChatGPT 登录", "可在模型页添加独立账号", "", null);
+            page.row("当前配置未开启 ChatGPT 登录", "可在「模型与供应商」添加独立账号", "", null);
         } else {
-            var browser = page.row(card, R.drawable.ic_chat_profile, "使用 ChatGPT 登录", "在浏览器中授权", "登录",
+            var browser = page.row("使用 ChatGPT 登录", "在浏览器中授权", "",
                     () -> authenticate(CodexAccount.BROWSER));
-            var device = page.row(card, R.drawable.ic_channel_key, "使用设备码登录", "", "",
+            var device = page.row("使用设备码登录", "在另一台设备上完成授权", "",
                     () -> authenticate(CodexAccount.DEVICE));
             ui.enable(browser, enable);
             ui.enable(device, enable);
