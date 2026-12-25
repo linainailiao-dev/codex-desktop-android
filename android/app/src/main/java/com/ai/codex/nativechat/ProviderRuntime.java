@@ -36,7 +36,16 @@ final class ProviderRuntime {
 
     static void configure(Context app, TermuxRuntime runtime, ProcessBuilder builder,
                           ProviderProfiles.Entry profile, Map<String, String> headers) throws IOException {
-        if (profile.primary()) return;
+        if (profile.primary()) {
+            if (runtime.standalone) {
+                Path config = runtime.codexHome.toPath().resolve("config.toml");
+                if (Files.notExists(config, LinkOption.NOFOLLOW_LINKS))
+                    Files.writeString(config, "cli_auth_credentials_store = 'file'\n" + phoneTools(app, runtime),
+                            StandardOpenOption.CREATE_NEW);
+                if (!Files.isRegularFile(config, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+            }
+            return;
+        }
         var profiles = directory(app.getNoBackupFilesDir().getCanonicalFile().toPath(), "native-profiles");
         var home = directory(directory(profiles, profile.id()), ".codex");
         var common = runtime.codexHome.getCanonicalFile().toPath();
@@ -79,7 +88,7 @@ final class ProviderRuntime {
 
     // Use only the two APK-managed tool registrations, never copy another login's config or keys.
     private static String phoneTools(Context app, TermuxRuntime runtime) {
-        File share = new File(app.getFilesDir(), "debian/usr/local/share/codex");
+        File share = new File(runtime.environmentRoot, "usr/local/share/codex");
         File tools = new File(app.getFilesDir(), "codex-tools");
         File scripts = new File(share, "plugins/codex-android/scripts");
         File python = new File(runtime.prefix, "bin/python3");

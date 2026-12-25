@@ -25,10 +25,17 @@ public final class NativeStartup {
 
     /** Called while the native service has exclusive ownership of the runtime. */
     public static TermuxRuntime prepare(Context app) throws Exception {
-        File root = new File(app.getFilesDir(), "debian");
-        if (!root.exists()) PhoneRuntimeInstaller.ensureInstalled(app, detail -> { });
-        GuestIdentity guest = GuestIdentity.load(root.toPath());
-        TermuxRuntime runtime = new TermuxRuntime(app, guest.home);
+        boolean standalone = CodexStoragePaths.standalone(app);
+        File root = CodexStoragePaths.chatRoot(app);
+        TermuxRuntime runtime;
+        if (standalone) {
+            CodexDesktopIntegration.directory(app.getFilesDir(), "native-runtime/home/codex");
+            runtime = new TermuxRuntime(app, "/home/codex", true);
+        } else {
+            if (!root.exists()) PhoneRuntimeInstaller.ensureInstalled(app, detail -> { });
+            GuestIdentity guest = GuestIdentity.load(root.toPath());
+            runtime = new TermuxRuntime(app, guest.home);
+        }
         try {
             runtime.requireInstalled();
             return runtime;

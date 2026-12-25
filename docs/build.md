@@ -37,9 +37,9 @@ python3 -B tools/termux/package_runtime.py --lock runtime/termux/packages.lock.j
 
 1.0.0.7 的 Zink + VA KGSL 方案需向视频构建器提供已校验的 `--va-gallium`；来源、补丁和构建方式见 [视频驱动输入](../tools/video/README.md)。未指定时保留原 VA 方案。
 
-`version.properties` 是版本的唯一来源。`major.minor.patch.build` 对应主版本、次版本、修订、构建，例如 `1.0.0.7`；Android `versionCode` 独立递增，当前源码为 110。增加构建号时也必须增加 versionCode，不能重置为 1。
+`version.properties` 是版本的唯一来源。`major.minor.patch.build` 对应主版本、次版本、修订、构建，例如 `1.0.0.7`；Android `versionCode` 独立递增，1.0.0.28 对应 126。增加构建号时也必须增加 versionCode，不能重置为 1。
 
-`tools/termux/build_apk.py` 使用 `assembleDebug`，Android release 变体已禁用。项目按用户决定，仅维护和分发启用调试的 APK，包括测试候选包和面向用户发布的版本，便于用户通过已授权的 ADB 和 `run-as com.ai.ncode` 排查问题、备份私有目录。启用调试本身不作为发布阻碍；发布前仍需完成功能、首次安装及覆盖升级验收，并保持现有签名身份。详见 [当前验证范围](termux-1.0.0.4-validation.md)。
+构建原生完整版选择 `--variant release --native-full`，由 `assembleRelease` 生成关闭调试的 ARM64 完整包。使用 `--variant debug` 可生成便于开发和 `run-as` 调试的版本。两种变体使用相同的应用 ID，覆盖安装需要相同的签名身份。
 
 ```bash
 export ANDROID_HOME=/absolute/path/android-sdk
@@ -50,14 +50,16 @@ export CODEX_SIGNING_CERT_SHA256="$(cat config/android/signing-certificate.sha25
 python3 -B tools/termux/build_apk.py \
   --runtime-jni work/native/runtime --x11-jni work/native/x11 \
   --termux-assets work/termux-assets --desktop-assets work/phone-image/assets \
-  --phone-image-assets work/phone-image/assets --full \
+  --phone-image-assets work/phone-image/assets --variant release --native-full \
   --sdk "$ANDROID_HOME" --gradle /absolute/path/gradle \
   --certificate-sha256 "$CODEX_SIGNING_CERT_SHA256" --output work/candidate
 ```
 
 密码和别名使用 `CODEX_SIGNING_STORE_PASSWORD`、`CODEX_SIGNING_KEY_PASSWORD` 和 `CODEX_SIGNING_KEY_ALIAS` 环境变量。仓库只保留 Codex Native 的公开证书指纹。保管好密钥和密码，不要提交到仓库。独立生成密钥时，请改用相应的证书指纹和别名。
 
-升级包省略 `--full`，并提供含 `desktop-client/client.tgz` 的桌面资源。完整包只在 Debian 镜像中存一份桌面，不重复加入桌面归档。两者均携带内嵌 Termux。
+- **原生完整版**使用 `--native-full`，包含 Termux 和 Codex CLI。保留桌面与镜像的描述文件用于已有桌面安装的兼容检查，排除桌面客户端归档及 Linux 镜像。首次启动在应用私有目录创建独立的原生环境。
+- **桌面整包**将 `--native-full` 换成 `--full`，在 Debian 镜像中存一份桌面。桌面客户端及预配置镜像的分发需要独立授权，仓库的 GPL 许可未覆盖这些资源。
+- **小更新包**使用 `--hotfix-base` 指定运行环境相同的完整包。新设备应使用上面两种完整包之一。
 
 构建器运行 Java/Kotlin 单元测试、签名检查、16 KiB 对齐检查和 APK 资源绑定检查，输出 APK 与 `build-report.json`。这些主机检查不等于真机启动或模型任务验收。
 

@@ -56,7 +56,7 @@ public final class CodexDesktopIntegration {
         }
     }
 
-    private static File directory(File root, String relative) throws Exception {
+    static File directory(File root, String relative) throws Exception {
         File current = root;
         for (String part : relative.split("/")) {
             current = new File(current, part);

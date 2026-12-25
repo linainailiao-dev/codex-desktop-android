@@ -560,7 +560,15 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
                 .setPositiveButton(canNavigate() ? "选择项目" : null, (d, i) -> projectMenu()).show();
     }
 
-    void desktop() { exit(true); }
+    void desktop() {
+        if (com.ai.codex.BuildConfig.NATIVE_STANDALONE
+                && com.ai.codex.install.EnvironmentPackageSource.needsInstall(this)) {
+            ui.dialog("桌面环境需单独安装").setMessage("原生版已包含聊天和命令工具。桌面版需要额外的运行镜像。准备好匹配的镜像后，可长按应用图标选择桌面版安装。")
+                    .setPositiveButton("知道了", null).show();
+            return;
+        }
+        exit(true);
+    }
 
     private void exit(boolean desktop) {
         if (closing) return;

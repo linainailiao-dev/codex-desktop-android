@@ -333,14 +333,16 @@ def apk():
         command("apk-build", [sys.executable, "-B", builder,
             "--runtime-jni", native / "runtime", "--x11-jni", native / "x11",
             "--termux-assets", WORK / "termux-assets", "--desktop-assets", WORK / "phone-image/assets",
-            "--phone-image-assets", WORK / "phone-image/assets", "--full",
+            "--phone-image-assets", WORK / "phone-image/assets", "--native-full", "--variant", "release",
             "--sdk", sdk, "--gradle", shutil.which("gradle"), "--output", WORK / "candidate",
             "--certificate-sha256", value["signingCertificateSha256"],
             "--version-code", str(value["versionCode"]), "--version-name", value["versionName"]], env=env)
     finally:
         key.unlink(missing_ok=True)
     report = json.loads((WORK / "candidate/build-report.json").read_text())
-    if (report["applicationId"] != value["applicationId"]
+    if (report["applicationId"] != value["applicationId"] or report["variant"] != "release"
+            or report["debuggable"] is not False or report["full"] is not True or report["nativeFull"] is not True
+            or report["versionName"] != value["versionName"] or report["versionCode"] != value["versionCode"]
             or report["certificateSha256"] != value["signingCertificateSha256"]):
         raise ValueError("Output APK identity differs from the release plan")
     artifact = Path(report["apk"])
@@ -348,10 +350,10 @@ def apk():
         raise ValueError("Full APK failed verification or exceeds the Release size limit")
     release = WORK / "release"
     release.mkdir()
-    destination = release / f"Codex-Native-{value['releaseTag']}-arm64-debug-full.apk"
+    destination = release / f"Codex-Native-{value['releaseTag']}-arm64-release-native-full.apk"
     shutil.copyfile(artifact, destination)
     value.update(apk=destination.name, apkSha256=digest(destination), apkBytes=destination.stat().st_size,
-        firstInstallTested=False,
+        variant=report["variant"], debuggable=report["debuggable"], nativeFull=True, firstInstallTested=False,
         description=(ROOT / "config/android/release-notes.txt").read_text(encoding="utf-8").strip())
     save(release / "build-info.json", value)
     (release / "SHA256SUMS").write_text(value["apkSha256"] + "  " + destination.name + "\n")
@@ -380,7 +382,7 @@ def publication_summary(result, value):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
             tag = value["releaseTag"]
             stream.write(f"[Download {tag}]({result['html_url']})\n\n"
-                f"Desktop: {value['desktopVersion']}; backend: {value['termux']['version']}.\n\n"
+                f"Native Android Release with Termux backend {value['termux']['version']}. No desktop image included.\n\n"
                 "Native libraries reused from the verified baseline; fresh-device installation still requires validation.\n")
 
 
@@ -389,6 +391,9 @@ def publish():
     env = os.environ
     if env.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise RuntimeError("Releases can only be published from an explicitly dispatched workflow")
+    if (value.get("variant") != "release" or value.get("debuggable") is not False
+            or value.get("nativeFull") is not True):
+        raise ValueError("Public APK must be a non-debuggable native full release")
     repository, tag = env["GITHUB_REPOSITORY"], value["releaseTag"]
     files = [WORK / "release" / name for name in (value["apk"], "build-info.json", "SHA256SUMS")]
     expected = {path.name: {"size": path.stat().st_size, "digest": "sha256:" + digest(path)} for path in files}

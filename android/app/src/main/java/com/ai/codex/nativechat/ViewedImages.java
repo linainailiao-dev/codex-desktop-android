@@ -3,7 +3,7 @@ package com.ai.codex.nativechat;
 import android.content.Context;
 import android.graphics.BitmapFactory;
 import android.util.Base64;
-import com.ai.codex.install.GuestIdentity;
+import com.ai.codex.CodexStoragePaths;
 import com.ai.codex.picker.PickerStorage;
 import java.io.File;
 import java.io.IOException;
@@ -24,14 +24,13 @@ final class ViewedImages {
     private static final long MAX_CACHE = 96L * 1024 * 1024;
 
     private static File original(Context app, String path, boolean viewed) throws IOException {
-        File root = new File(app.getFilesDir(), "debian").getCanonicalFile();
+        File root = CodexStoragePaths.chatRoot(app).getCanonicalFile();
         File file = (path.startsWith("/home/") ? new File(root, path.substring(1)) : new File(path)).getCanonicalFile();
         Path local = file.toPath();
         if (!file.isFile() || file.length() < 1 || file.length() > MAX_IMAGE
                 || (!viewed && !EXTENSION.matcher(file.getName()).matches())) throw new IOException();
         if (local.startsWith(root.toPath().resolve("home"))) {
-            var account = GuestIdentity.load(root.toPath());
-            Path home = root.toPath().resolve(account.home.substring(1));
+            Path home = CodexStoragePaths.guestHome(app);
             if (!local.startsWith(home)) throw new IOException();
             Path relative = home.relativize(local);
             boolean generated = relative.getNameCount() >= 3 && relative.startsWith(".codex")

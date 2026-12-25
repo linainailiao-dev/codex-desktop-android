@@ -52,6 +52,9 @@ class VersionTests(unittest.TestCase):
                     release.apk()
             args = build.call_args.args[1]
             self.assertEqual(args[args.index("--certificate-sha256") + 1], signing)
+            self.assertEqual(args[args.index("--variant") + 1], "release")
+            self.assertIn("--native-full", args)
+            self.assertNotIn("--full", args)
             env = build.call_args.kwargs["env"]
             self.assertEqual(env["CODEX_SIGNING_CERT_SHA256"], signing)
             self.assertFalse(Path(env["CODEX_SIGNING_KEYSTORE"]).exists())
@@ -86,6 +89,7 @@ class PublicationTests(unittest.TestCase):
         (self.work / "config/android/release-notes.txt").write_text(self.description)
         (self.work / "release/full.apk").write_bytes(b"A" * 1234)
         self.value = {"releaseTag": "v123", "sourceCommit": "c" * 40, "apk": "full.apk",
+            "variant": "release", "debuggable": False, "nativeFull": True,
             "apkBytes": 1234, "apkSha256": release.digest(self.work / "release/full.apk"), "description": self.description,
             "desktopVersion": "9.8.7", "termux": {"version": "9.8.7"}}
         (self.work / "release/build-info.json").write_text(json.dumps(self.value))
@@ -146,6 +150,14 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "explicitly dispatched"):
                 release.publish()
             command.assert_not_called()
+
+    def test_publication_refuses_debug_or_private_full_packages(self):
+        for change in ({"variant": "debug"}, {"debuggable": True}, {"nativeFull": False}):
+            with self.subTest(change=change):
+                (self.work / "release/build-info.json").write_text(json.dumps({**self.value, **change}))
+                with self.assertRaisesRegex(ValueError, "non-debuggable native full release"):
+                    release.publish()
+                self.assertEqual(self.calls, [])
 
     def test_existing_release_is_preserved(self):
         self.remote = {"tag_name": "v123", "draft": False, "target_commitish": "e" * 40, "assets": []}

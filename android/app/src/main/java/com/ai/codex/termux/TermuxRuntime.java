@@ -33,6 +33,8 @@ public final class TermuxRuntime {
     private final Context context;
     public final String root;
     public final File prefix, home, codexHome, projects;
+    public final File environmentRoot;
+    public final boolean standalone;
     public final String version;
     private final JSONObject manifest;
     private final byte[] manifestBytes;
@@ -43,7 +45,13 @@ public final class TermuxRuntime {
     }
 
     public TermuxRuntime(Context context, String guestHome) throws Exception {
+        this(context, guestHome, false);
+    }
+
+    public TermuxRuntime(Context context, String guestHome, boolean standalone) throws Exception {
         this.context = context.getApplicationContext();
+        this.standalone = standalone;
+        environmentRoot = new File(context.getFilesDir(), standalone ? "native-runtime" : "debian");
         try (InputStream input = context.getAssets().open("termux-runtime/manifest.json")) {
             manifestBytes = InputStreams.readAllBytes(input);
         }
@@ -66,7 +74,7 @@ public final class TermuxRuntime {
         prefix = new File(root, "usr");
         if (guestHome == null || !guestHome.startsWith("/") || guestHome.contains(".."))
             throw new IllegalStateException("Invalid existing desktop home");
-        home = new File(new File(context.getFilesDir(), "debian"), guestHome.substring(1)).getAbsoluteFile();
+        home = new File(environmentRoot, guestHome.substring(1)).getAbsoluteFile();
         if (!home.getCanonicalFile().toPath().startsWith(context.getFilesDir().getCanonicalFile().toPath()))
             throw new IllegalStateException("Existing desktop home is outside application data");
         codexHome = new File(home, ".codex");
@@ -223,7 +231,7 @@ public final class TermuxRuntime {
     public String desktopPath(String value) {
         if (value.startsWith("/tmp/")) return new File(context.getCacheDir(), "x11/" + value.substring(5)).getPath();
         if (value.startsWith("/usr/") || value.startsWith("/home/"))
-            return new File(new File(context.getFilesDir(), "debian"), value.substring(1)).getPath();
+            return new File(environmentRoot, value.substring(1)).getPath();
         return value;
     }
     File terminalHelper() { return new File(context.getFilesDir(), "codex-tools/terminal.py"); }

@@ -474,7 +474,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     @Synchronized fun ensureBridge() {
         if (bridge.listening || !hostRunning) return
-        val root = File(app.filesDir, "debian").canonicalFile
+        val root = com.ai.codex.CodexStoragePaths.chatRoot(app).canonicalFile
         if (!root.isDirectory) return
         prepareLaunch(root, false) { android.util.Log.i("Codex-Phone", it) }
     }

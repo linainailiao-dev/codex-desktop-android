@@ -2,6 +2,7 @@ apply plugin: 'com.android.application'
 apply from: '../../tools/recovery/android-signing.gradle'
 def releaseVersion = new Properties()
 def installJni = providers.gradleProperty('codexInstallJni')
+def standalone = providers.gradleProperty('codexNativeStandalone').getOrElse('false').toBoolean()
 rootProject.file('../version.properties').withInputStream { releaseVersion.load(it) }
 def releaseName = ['major', 'minor', 'patch', 'build'].collect { key ->
     def value = releaseVersion.getProperty(key)
@@ -15,6 +16,7 @@ android {
     defaultConfig {
         // Keep the class namespace (including JNI entry points) independent of the install ID.
         applicationId 'com.ai.ncode'
+        buildConfigField 'boolean', 'NATIVE_STANDALONE', standalone.toString()
         minSdk 30
         targetSdk 37
         versionCode providers.gradleProperty('codexVersionCode').map { it.toInteger() }.getOrElse(releaseVersion.getProperty('versionCode').toInteger())
@@ -37,14 +39,15 @@ android {
     } else {
         externalNativeBuild { cmake { path '../install-native/CMakeLists.txt'; version '3.22.1' } }
     }
-    buildTypes { debug { debuggable true } }
-    buildFeatures { aidl true; buildConfig true }
-}
-
-androidComponents {
-    beforeVariants(selector().withBuildType('release')) { variantBuilder ->
-        variantBuilder.enable = false
+    buildTypes {
+        debug { debuggable true }
+        release {
+            debuggable false
+            minifyEnabled false
+            if (System.getenv('CODEX_SIGNING_KEYSTORE')) signingConfig signingConfigs.debug
+        }
     }
+    buildFeatures { aidl true; buildConfig true }
 }
 
 dependencies {
@@ -99,9 +102,12 @@ if (termuxAssets.isPresent()) {
     def runtime = new groovy.json.JsonSlurper().parse(descriptor)
     if (runtime.schema != 'codex.termux.runtime.v1' || runtime.architecture != 'aarch64' || archive.length() != runtime.archiveBytes)
         throw new GradleException('Embedded Termux payload differs from its descriptor')
-    if (hotfix) {
+    if (hotfix || standalone) {
         def metadata = tasks.register('syncHotfixTermuxMetadata', IntegrationAssets) {
-            from(supplied) { include 'termux-runtime/manifest.json', 'termux-runtime/packages.lock.json' }
+            from(supplied) {
+                include 'termux-runtime/manifest.json', 'termux-runtime/packages.lock.json'
+                if (standalone) include 'termux-runtime/runtime.tgz'
+            }
             outputDir.set(layout.buildDirectory.dir('generated/hotfixTermux'))
             into outputDir
         }
@@ -123,7 +129,7 @@ if (desktopAssets.isPresent()) {
     def task = tasks.register('syncDesktopPayload', IntegrationAssets) {
         from(supplied) {
             include 'desktop-client/manifest.json'
-            if (!reuseImage && !hotfix) include 'desktop-client/client.tgz'
+            if (!reuseImage && !hotfix && !standalone) include 'desktop-client/client.tgz'
         }
         outputDir.set(layout.buildDirectory.dir('generated/desktopPayload'))
         into outputDir
@@ -132,6 +138,9 @@ if (desktopAssets.isPresent()) {
 }
 def imageAssets = providers.gradleProperty('codexPhoneImageAssets')
 def embedImage = providers.gradleProperty('codexEmbedPhoneImage').getOrElse('false').toBoolean()
+if (standalone && (embedImage || reuseImage || hotfix || !termuxAssets.isPresent()
+        || !desktopAssets.isPresent() || !imageAssets.isPresent()))
+    throw new GradleException('Native full APK requires embedded Termux and desktop metadata only')
 if (hotfix && (embedImage || reuseImage || !imageAssets.isPresent() || !desktopAssets.isPresent()))
     throw new GradleException('Same-runtime hotfix requires metadata only for the installed desktop and image')
 if (reuseImage && (!embedImage || !imageAssets.isPresent() || !desktopAssets.isPresent()))

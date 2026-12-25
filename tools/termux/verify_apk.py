@@ -11,23 +11,46 @@ def digest(archive, name):
         return hashlib.file_digest(stream,'sha256').hexdigest()
 
 
-def verify(path, full=False, hotfix_base=None):
+IMAGE = 'assets/phone-runtime/codex-phone-rootfs.tgz'
+DESKTOP = 'assets/desktop-client/client.tgz'
+PAYLOAD = 'assets/termux-runtime/runtime.tgz'
+
+
+def check_native_assets(names):
+    # Catch an accidental srcDir pointing at an entire desktop or image build tree.
+    allowed = {PAYLOAD, 'assets/termux-runtime/manifest.json', 'assets/termux-runtime/packages.lock.json',
+               'assets/phone-runtime/release.json', 'assets/phone-runtime/inventory.json',
+               'assets/desktop-client/manifest.json', 'assets/termux-va/driver.tgz'}
+    if not allowed.issubset(names):
+        raise ValueError('Incomplete native full APK runtime assets')
+    for name in names:
+        if name in allowed or not name.startswith('assets/') or name.endswith('/'):
+            continue
+        if (name.startswith(('assets/termux-runtime/', 'assets/phone-runtime/', 'assets/desktop-client/'))
+                or name.lower().endswith(('.tgz', '.tar', '.tar.gz', '.tar.zst', '.tar.xz', '.deb', '.asar', '.zip'))):
+            raise ValueError('Unexpected payload in native full APK: ' + name)
+
+
+def verify(path, full=False, hotfix_base=None, native_full=False):
+    if sum(map(bool, (full, native_full, hotfix_base))) > 1:
+        raise ValueError('Select exactly one full or hotfix package type')
     if hotfix_base:
-        if full: raise ValueError('A hotfix cannot be a full APK')
-        verify(hotfix_base, full=True)
+        with zipfile.ZipFile(hotfix_base) as base:
+            has_image = IMAGE in base.namelist()
+        verify(hotfix_base, full=has_image, native_full=not has_image)
     with zipfile.ZipFile(path) as archive:
         names=archive.namelist()
         if len(names)!=len(set(names)): raise ValueError('Duplicate APK entries')
+        if native_full: check_native_assets(names)
         retired=('assets/codex-executor','assets/gnu-engine/','assets/bionic-python/',
                  'assets/codex-python-runtime.json','lib/arm64-v8a/libcodex_')
         if any(name.startswith(retired) for name in names): raise ValueError('Retired executor payload in APK')
         manifest=json.loads(archive.read('assets/termux-runtime/manifest.json'))
         lock=archive.read('assets/termux-runtime/packages.lock.json')
-        payload='assets/termux-runtime/runtime.tgz'
         if (manifest.get('schema')!='codex.termux.runtime.v1' or manifest.get('architecture')!='aarch64'
                 or hashlib.sha256(lock).hexdigest()!=manifest['packageLockSha256']
-                or (not hotfix_base and (archive.getinfo(payload).file_size!=manifest['archiveBytes']
-                    or digest(archive,payload)!=manifest['archiveSha256']))):
+                or (not hotfix_base and (archive.getinfo(PAYLOAD).file_size!=manifest['archiveBytes']
+                    or digest(archive,PAYLOAD)!=manifest['archiveSha256']))):
             raise ValueError('Termux payload differs from its manifest/lock')
         expected=Path(__file__).resolve().parents[2]/'runtime/termux/packages.lock.json'
         if lock!=expected.read_bytes(): raise ValueError('APK Termux packages differ from source lock')
@@ -43,10 +66,8 @@ def verify(path, full=False, hotfix_base=None):
         if digest(archive,'assets/termux-va/driver.tgz')!=driver['sha256']:raise ValueError('Video driver binding differs')
         for name in required:
             if name not in names: raise ValueError('Missing APK entry: '+name)
-        image='assets/phone-runtime/codex-phone-rootfs.tgz'
-        desktop='assets/desktop-client/client.tgz'
         if hotfix_base:
-            if any(entry in names for entry in (image, desktop, payload)):
+            if any(entry in names for entry in (IMAGE, DESKTOP, PAYLOAD)):
                 raise ValueError('Unexpected runtime payload in hotfix')
             with zipfile.ZipFile(hotfix_base) as base:
                 for entry in ('assets/termux-runtime/manifest.json','assets/termux-runtime/packages.lock.json',
@@ -54,26 +75,32 @@ def verify(path, full=False, hotfix_base=None):
                               'assets/phone-runtime/inventory.json','assets/termux-va/driver.json'):
                     if digest(archive,entry)!=digest(base,entry):
                         raise ValueError('Hotfix runtime differs from base: '+entry)
-        elif full:
+        elif full or native_full:
             release=json.loads(archive.read('assets/phone-runtime/release.json'))
             inventory='assets/phone-runtime/inventory.json'
-            if (release['clientPayload']!=descriptor or release['accountIncluded'] or release['keyringIncluded']
-                    or digest(archive,inventory)!=release['inventorySha256']
-                    or archive.getinfo(image).file_size!=release['spec']['compressedBytes']
-                    or digest(archive,image)!=release['spec']['sha256'] or desktop in names):
-                raise ValueError('Full image binding differs or desktop is duplicated')
+            if (release['format']!='codex.phone-image.v1' or release['clientPayload']!=descriptor
+                    or release['accountIncluded'] or release['keyringIncluded']
+                    or archive.getinfo(inventory).file_size!=release['inventoryBytes']
+                    or digest(archive,inventory)!=release['inventorySha256'] or DESKTOP in names):
+                raise ValueError('Image metadata differs or desktop is duplicated')
+            if full and (archive.getinfo(IMAGE).file_size!=release['spec']['compressedBytes']
+                         or digest(archive,IMAGE)!=release['spec']['sha256']):
+                raise ValueError('Full image binding differs')
         else:
-            if image in names: raise ValueError('Update APK unexpectedly contains a complete Debian image')
-            if (archive.getinfo(desktop).file_size!=descriptor['compressedBytes']
-                    or digest(archive,desktop)!=descriptor['sha256']):
+            if IMAGE in names: raise ValueError('Update APK unexpectedly contains a complete Debian image')
+            if (archive.getinfo(DESKTOP).file_size!=descriptor['compressedBytes']
+                    or digest(archive,DESKTOP)!=descriptor['sha256']):
                 raise ValueError('Desktop update differs from its descriptor')
-    return {'apk':str(path),'full':full,'backend':manifest['codexVersion'],'desktop':descriptor['version']}
+    return {'apk':str(path),'full':full or native_full,'nativeFull':native_full,
+            'backend':manifest['codexVersion'],'desktop':None if native_full else descriptor['version']}
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk',type=Path)
-    parser.add_argument('--full',action='store_true')
-    parser.add_argument('--hotfix-base',type=Path)
+    package=parser.add_mutually_exclusive_group()
+    package.add_argument('--full',action='store_true')
+    package.add_argument('--native-full',action='store_true')
+    package.add_argument('--hotfix-base',type=Path)
     args=parser.parse_args()
-    print(json.dumps(verify(args.apk,args.full,args.hotfix_base)))
+    print(json.dumps(verify(args.apk,args.full,args.hotfix_base,args.native_full)))

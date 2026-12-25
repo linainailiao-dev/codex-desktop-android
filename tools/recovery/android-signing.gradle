@@ -17,7 +17,7 @@ if (configuredKey) {
         keyAlias entryAlias
         keyPassword entrySecret
     }
-    tasks.matching { it.name == 'validateSigningDebug' }.configureEach {
+    tasks.matching { it.name in ['validateSigningDebug', 'validateSigningRelease'] }.configureEach {
         doFirst {
             if (!new File(configuredKey).isFile()) {
                 throw new GradleException('The explicitly selected Codex signing keystore does not exist.')
