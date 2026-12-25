@@ -65,6 +65,7 @@ final class Timeline {
                 rows.put(old.key(), new Row(old.key(), old.kind(), old.title(), entry.getValue().toString(), true));
         }
         List<Row> result = new ArrayList<>();
+        boolean previousSentImages = false;
         for (Row row : rows.values()) {
             if (row.kind() == Kind.TOOL || !row.text().isEmpty()) result.add(row);
             if (!row.images().isEmpty()) {
@@ -72,7 +73,8 @@ final class Timeline {
                 String key = row.key() + "/images";
                 List<ChatImage> images = row.images();
                 int slash = row.key().indexOf('/');
-                if (last != null && last.kind() == Kind.IMAGES && slash > 0
+                if (last != null && last.kind() == Kind.IMAGES && slash > 0 && row.kind() != Kind.USER
+                        && !previousSentImages
                         && last.images().get(0).viewed() == images.get(0).viewed()
                         && last.key().regionMatches(0, row.key(), 0, slash + 1)) {
                     result.remove(result.size() - 1);
@@ -85,6 +87,10 @@ final class Timeline {
                     images = List.copyOf(merged);
                 }
                 String title = images.size() == 1 ? "图片" : "图片 · " + images.size() + " 张";
+                previousSentImages = row.kind() == Kind.USER;
+                if (previousSentImages) {
+                    title = "已发送图片" + (images.size() == 1 ? "" : " · " + images.size() + " 张");
+                }
                 if (images.get(0).viewed()) title = images.size() == 1
                         ? "已查看图片 · " + images.get(0).label() : "已查看 " + images.size() + " 张图片";
                 result.add(new Row(key, Kind.IMAGES, title, "", false, images));
@@ -119,7 +125,7 @@ final class Timeline {
 
     void finish(JSONObject turn) {
         for (Row row : snapshot()) {
-            if (row.streaming()) put(new Row(row.key(), row.kind(), row.title(), row.text(), false));
+            if (row.streaming()) put(new Row(row.key(), row.kind(), row.title(), row.text(), false, row.images()));
         }
         buffers.clear();
         patches.clear();
@@ -142,13 +148,24 @@ final class Timeline {
         dirty = true;
     }
 
-    private static String content(JSONArray input) {
+    private static String content(JSONArray input, List<ChatImage> images) {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < input.length() && out.length() < CHAT_LIMIT; i++) {
             JSONObject part = input.optJSONObject(i);
             String text = switch (str(part, "type")) {
                 case "text" -> str(part, "text");
-                case "image", "localImage" -> "[图片]";
+                case "image", "localImage", "inputImage", "input_image" -> {
+                    ChatImage image = ChatImage.attachment(str(part, "path"));
+                    if (image == null) {
+                        String url = str(part, "url");
+                        if (url.isEmpty()) url = str(part, "image_url");
+                        if (url.startsWith("data:image/") && url.length() <= 12 * 1024 * 1024)
+                            image = new ChatImage(url, "已发送图片");
+                    }
+                    if (image == null || images.size() >= 32) yield "[图片]";
+                    images.add(image);
+                    yield "";
+                }
                 case "audio", "localAudio" -> "[语音]";
                 case "mention", "skill" -> "@" + str(part, "name");
                 default -> "";
@@ -253,7 +270,8 @@ final class Timeline {
         switch (type) {
             case "userMessage" -> {
                 kind = Kind.USER;
-                value = content(array(item, "content"));
+                images = new ArrayList<>();
+                value = content(array(item, "content"), images);
             }
             case "agentMessage", "plan" -> {
                 kind = "plan".equals(type) ? Kind.PLAN : Kind.ASSISTANT;

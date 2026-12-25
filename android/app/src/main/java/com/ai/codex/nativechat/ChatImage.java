@@ -9,14 +9,23 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import static com.ai.codex.nativechat.Protocol.*;
 
-/** An image returned by Codex. Keep the original value out of logs and accessibility labels. */
-record ChatImage(String source, String label, String viewKey) {
+/** An image in chat. Keep the original value out of logs and accessibility labels. */
+record ChatImage(String source, String label, String viewKey, boolean attachment) {
     private static final Pattern MARKDOWN = Pattern.compile("!\\[([^\\]\\n]{0,160})\\]\\(([^\\n)]{1,4096})\\)");
     private static final Pattern IMAGE_FILE = Pattern.compile("(?i).+\\.(?:png|jpe?g|webp|gif|avif|heic|heif|bmp)");
 
     ChatImage(String source) { this(source, "生成图片"); }
     ChatImage(String source, String label) { this(source, label, ""); }
+    ChatImage(String source, String label, String viewKey) { this(source, label, viewKey, false); }
     boolean viewed() { return !viewKey.isEmpty(); }
+
+    static ChatImage attachment(String path) {
+        if (path == null || !path.startsWith("/") || path.length() > 4096) return null;
+        String name = new File(path).getName();
+        if (!IMAGE_FILE.matcher(name).matches()) return null;
+        if (name.length() > 48) name = "…" + name.substring(name.length() - 47);
+        return new ChatImage(path, name, "", true);
+    }
 
     static ChatImage viewed(String path, String cwd, String key) {
         if (key.isBlank() || path.isBlank() || path.length() > 4096 || path.indexOf('\0') >= 0) return null;

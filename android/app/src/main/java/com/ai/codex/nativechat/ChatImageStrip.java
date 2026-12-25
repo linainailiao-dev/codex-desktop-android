@@ -8,11 +8,16 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.ai.codex.CodexChatFileProvider;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -60,12 +65,12 @@ final class ChatImageStrip extends LinearLayout {
                 tile.display(shown.get(index));
                 tile.setContentDescription(shown.get(index).label() + "，第 " + (j + 1) + " 张，共 "
                         + shown.size() + " 张，点按查看大图");
-                tile.setOnClickListener(v -> open(shown, index));
+                tile.setOnClickListener(v -> open(ui, shown, index));
                 ChatImage image = shown.get(index);
                 if (image.viewed()) {
                     tile.setOnLongClickListener(v -> {
                         var menu = new android.widget.PopupMenu(ui.activity, v);
-                        menu.getMenu().add("查看大图").setOnMenuItemClickListener(item -> { open(shown, index); return true; });
+                        menu.getMenu().add("查看大图").setOnMenuItemClickListener(item -> { open(ui, shown, index); return true; });
                         menu.getMenu().add("复制文件名").setOnMenuItemClickListener(item -> { ui.copy(image.label()); return true; });
                         menu.getMenu().add("复制路径").setOnMenuItemClickListener(item -> { ui.copy(image.source()); return true; });
                         menu.show();
@@ -93,12 +98,19 @@ final class ChatImageStrip extends LinearLayout {
         }
     }
 
-    private void open(List<ChatImage> images, int index) {
-        if (index >= images.size() || ui.activity.isFinishing() || ui.activity.isDestroyed()) return;
-        Tile preview = new Tile(ui, 2048);
+    static View thumbnail(ChatStyle ui, ChatImage image) {
+        Tile tile = new Tile(ui, 160, true);
+        tile.display(image);
+        return tile;
+    }
+
+    static void open(ChatStyle ui, List<ChatImage> images, int index) {
+        if (index < 0 || index >= images.size() || ui.activity.isFinishing() || ui.activity.isDestroyed()) return;
+        Tile preview = new Tile(ui, 2560);
+        preview.enableZoom();
         LinearLayout body = ui.column();
         ui.pad(body, 12, 10, 12, 0);
-        body.addView(preview, -1, Math.round(getResources().getDisplayMetrics().heightPixels * .60f));
+        body.addView(preview, -1, Math.round(ui.activity.getResources().getDisplayMetrics().heightPixels * .65f));
         var builder = ui.dialog(images.get(index).label()).setView(body).setNegativeButton("关闭", null);
         if (images.size() > 1) builder.setNeutralButton("上一张", null).setPositiveButton("下一张", null);
         AlertDialog dialog = builder.show();
@@ -126,21 +138,76 @@ final class ChatImageStrip extends LinearLayout {
         private final ImageView picture;
         private final TextView status;
         private final int edge;
+        private final boolean thumbnail;
         private ChatImage image;
         private Runnable pending;
         private int generation;
 
         Tile(ChatStyle ui, int edge) {
+            this(ui, edge, false);
+        }
+
+        Tile(ChatStyle ui, int edge, boolean thumbnail) {
             super(ui.activity);
             this.edge = edge;
-            setBackground(ui.shape(ui.surface, 14, ui.line));
+            this.thumbnail = thumbnail;
+            setBackground(ui.shape(ui.surface, thumbnail ? 9 : 14, ui.line));
             setClipToOutline(true);
             picture = new ImageView(ui.activity);
-            picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            picture.setScaleType(thumbnail ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             addView(picture, -1, -1);
-            status = ui.label("载入图片…", 13, ui.muted, false);
+            status = ui.label("", thumbnail ? 11 : 13, ui.muted, false);
             status.setGravity(Gravity.CENTER);
             addView(status, -1, -1);
+        }
+
+        void enableZoom() {
+            // Listen on the fixed frame so zooming the image doesn't transform touch coordinates.
+            var scale = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector detector) {
+                    zoom(picture.getScaleX() * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                    return true;
+                }
+            });
+            scale.setQuickScaleEnabled(false);
+            var touch = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onDoubleTap(MotionEvent e) {
+                    zoom(picture.getScaleX() > 1f ? 1f : 2.5f, e.getX(), e.getY());
+                    return true;
+                }
+                @Override public boolean onScroll(MotionEvent start, MotionEvent now, float dx, float dy) {
+                    if (!scale.isInProgress() && now.getPointerCount() == 1)
+                        pan(picture.getTranslationX() - dx, picture.getTranslationY() - dy);
+                    return true;
+                }
+            });
+            setOnTouchListener((v, event) -> {
+                scale.onTouchEvent(event);
+                touch.onTouchEvent(event);
+                return true;
+            });
+        }
+
+        private void zoom(float scale, float x, float y) {
+            if (picture.getDrawable() == null) return;
+            scale = Math.max(1f, Math.min(6f, scale));
+            float ratio = scale / picture.getScaleX();
+            picture.setScaleX(scale);
+            picture.setScaleY(scale);
+            pan(picture.getTranslationX() * ratio + (x - getWidth() / 2f) * (1f - ratio),
+                    picture.getTranslationY() * ratio + (y - getHeight() / 2f) * (1f - ratio));
+        }
+
+        private void pan(float x, float y) {
+            var drawable = picture.getDrawable();
+            if (drawable == null) return;
+            float w = drawable.getIntrinsicWidth(), h = drawable.getIntrinsicHeight();
+            float factor = Math.min(getWidth() / w, getHeight() / h) * picture.getScaleX();
+            float dx = Math.max(0, (w * factor - getWidth()) / 2f);
+            float dy = Math.max(0, (h * factor - getHeight()) / 2f);
+            picture.setTranslationX(Math.max(-dx, Math.min(dx, x)));
+            picture.setTranslationY(Math.max(-dy, Math.min(dy, y)));
         }
 
         void display(ChatImage value) {
@@ -160,7 +227,8 @@ final class ChatImageStrip extends LinearLayout {
                     if (token != generation) return;
                     pending = null;
                     if (result == null) {
-                        status.setText(requested.viewed() ? "预览已失效或无权访问\n" + requested.label() : "图片不可用");
+                        status.setText(thumbnail ? "图片" : requested.attachment() ? "无法预览图片，长按附件可用其他应用打开"
+                                : requested.viewed() ? "预览已失效或无权访问\n" + requested.label() : "图片不可用");
                     } else {
                         picture.setImageBitmap(result);
                         status.setVisibility(GONE);
@@ -175,7 +243,11 @@ final class ChatImageStrip extends LinearLayout {
             if (pending != null) LOADER.remove(pending);
             pending = null;
             picture.setImageDrawable(null);
-            status.setText("载入图片…");
+            picture.setScaleX(1f);
+            picture.setScaleY(1f);
+            picture.setTranslationX(0);
+            picture.setTranslationY(0);
+            status.setText(thumbnail ? "图片" : "载入图片…");
             status.setVisibility(VISIBLE);
         }
 
@@ -187,7 +259,18 @@ final class ChatImageStrip extends LinearLayout {
         String data = image.source();
         try {
             ImageDecoder.Source source;
-            if (data.length() <= 4096 && (data.startsWith("/") && !data.startsWith("/9j/")
+            if (image.attachment()) {
+                // Reuse the provider's path checks and no-follow open. Never grant access to an external app here.
+                source = ImageDecoder.createSource(() -> {
+                    Uri uri = CodexChatFileProvider.prepare(app, image.source());
+                    var input = app.getContentResolver().openAssetFileDescriptor(uri, "r");
+                    if (input == null) throw new IOException("Attachment unavailable");
+                    long bytes = input.getLength();
+                    if (bytes > 0 && bytes <= 32L * 1024 * 1024) return input;
+                    input.close();
+                    throw new IOException("Invalid attachment size");
+                });
+            } else if (data.length() <= 4096 && (data.startsWith("/") && !data.startsWith("/9j/")
                     || data.startsWith("file:/") || data.startsWith("sandbox:/"))) {
                 Uri uri = Uri.parse(data);
                 if (uri.getAuthority() != null && !uri.getAuthority().isEmpty()) return null;

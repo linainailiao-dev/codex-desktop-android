@@ -84,7 +84,7 @@ def main():
                  "ChatSidebar", "SidebarRows", "ProjectCatalog", "ChatSettings", "SettingsSheet", "CodexAccount", "ChatAccess",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
                  "NetworkNotice", "ChatImage", "ChatImageStrip", "ViewedImages", "CommandSummary",
-                 "ShellPanel", "ChatTextActions", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
+                 "ShellPanel", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
                  "ThreadHistory", "ThreadActions", "ChatWorkspace", "ChatFiles", "ChatFileCards",
                  "ProviderProfiles", "ProviderStore", "ProviderRuntime", "ProviderEditor", "ProviderSecrets",
                  "ProviderScreen", "ProviderPage", "ProviderDiscovery", "ProviderModelPicker", "ProviderModelForm",

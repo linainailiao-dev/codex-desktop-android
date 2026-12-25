@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import com.ai.codex.CodexChatFileProvider;
 import com.ai.codex.R;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -35,15 +36,18 @@ final class ChatFileCards extends LinearLayout {
         paths = List.copyOf(next);
         removeAllViews();
         setVisibility(paths.isEmpty() ? GONE : VISIBLE);
+        var images = new ArrayList<ChatImage>();
         for (String path : paths) {
+            ChatImage image = ChatImage.attachment(path);
+            if (image != null) images.add(image);
             var params = new LayoutParams(remove == null ? -1 : ui.dp(247), -2);
             if (remove == null) params.topMargin = ui.dp(6);
             else params.setMarginEnd(ui.dp(6));
-            addView(card(path), params);
+            addView(card(path, image, images), params);
         }
     }
 
-    private View card(String path) {
+    private View card(String path, ChatImage image, List<ChatImage> images) {
         var file = new File(path);
         String name = file.getName();
         String ext = name.lastIndexOf('.') > 0 ? name.substring(name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "";
@@ -52,12 +56,16 @@ final class ChatFileCards extends LinearLayout {
         row.setBackground(ui.ripple(remove == null ? ui.surface : ui.paper, 15));
         row.setMinimumHeight(ui.dp(56));
         ui.pad(row, 10, 6, 5, 6);
-        var icon = new ImageView(ui.activity);
-        icon.setBackground(ui.shape(ui.tint, 11, 0));
-        icon.setImageResource(R.drawable.ic_chat_clip);
-        icon.setColorFilter(ui.accent);
-        ui.pad(icon, 8, 8, 8, 8);
-        row.addView(icon, ui.dp(36), ui.dp(36));
+        if (image != null) {
+            row.addView(ChatImageStrip.thumbnail(ui, image), ui.dp(42), ui.dp(42));
+        } else {
+            var icon = new ImageView(ui.activity);
+            icon.setBackground(ui.shape(ui.tint, 11, 0));
+            icon.setImageResource(R.drawable.ic_chat_clip);
+            icon.setColorFilter(ui.accent);
+            ui.pad(icon, 8, 8, 8, 8);
+            row.addView(icon, ui.dp(36), ui.dp(36));
+        }
         var labels = ui.column();
         ui.pad(labels, 10, 1, 5, 1);
         var title = ui.label(name, 14, ui.ink, true);
@@ -71,11 +79,20 @@ final class ChatFileCards extends LinearLayout {
         labels.addView(info, -1, -2);
         row.addView(labels, ui.flex());
         row.setFocusable(true);
-        row.setContentDescription("打开附件 " + name + "，" + kind + "，长按查看路径");
-        row.setOnClickListener(v -> open(v, path));
+        row.setContentDescription((image == null ? "打开附件 " : "查看大图 ") + name + "，" + kind + "，长按查看路径");
+        int index = images.size() - 1;
+        row.setOnClickListener(v -> {
+            if (image != null) ChatImageStrip.open(ui, images, index);
+            else open(v, path);
+        });
         row.setOnLongClickListener(v -> {
-            ui.dialog(name).setMessage(path).setPositiveButton("复制路径", (d, i) -> ui.copy(path))
-                    .setNegativeButton("关闭", null).show();
+            var dialog = ui.dialog(name).setMessage(path).setPositiveButton("复制路径", (d, i) -> ui.copy(path))
+                    .setNegativeButton("关闭", null);
+            if (image != null) dialog.setNeutralButton("用其他应用打开", (d, i) -> {
+                d.dismiss();
+                v.post(() -> { if (v.isAttachedToWindow()) open(v, path); });
+            });
+            dialog.show();
             return true;
         });
         if (remove != null) row.addView(ui.icon(R.drawable.ic_chat_close, "移除附件 " + name, () -> remove.accept(path)),

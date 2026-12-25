@@ -58,32 +58,40 @@ record ChatFiles(String body, List<String> paths) {
             if (c == '\\') { i++; continue; }
             if (c == '\u0060') { code = !code; continue; }
             if (code || c != '[' || (i > 0 && line.charAt(i - 1) == '!')) continue;
-            int start = i + 1;
-            int end = start;
-            while (end < line.length() && end - start <= 256 && line.charAt(end) != ']'
-                    && line.charAt(end) != '[') end++;
-            if (!line.startsWith("](", end)) continue;
-            int close = end + 2, depth = 1;
-            for (; close < line.length() && close - end <= 4098; close++) {
-                char p = line.charAt(close);
-                if (p == '\\') close++;
-                else if (p == '(') depth++;
-                else if (p == ')' && --depth == 0) break;
-            }
-            if (depth != 0) continue;
-            String path = resolve(line.substring(end + 2, close).strip(), cwd);
+            Link link = linkAt(line, i);
+            if (link == null) continue;
+            int close = link.after() - 1;
+            String path = resolve(link.target(), cwd);
             if (path != null) {
                 paths.add(path);
                 String whole = unbullet(line.strip());
                 if (whole.equals(line.substring(i, close + 1)) || whole.equals("**" + line.substring(i, close + 1) + "**"))
                     return null;
                 out.append(line, last, i);
-                out.append(start == end ? new File(path).getName() : line.substring(start, end));
+                out.append(link.label().isEmpty() ? new File(path).getName() : link.label());
                 last = close + 1;
             }
             i = close;
         }
         return last == 0 ? line : out.append(line, last, line.length()).toString();
+    }
+
+    // Share the same boundaries between file cards and web spans, including balanced URL parentheses.
+    record Link(String label, String target, int after) { }
+    static Link linkAt(String line, int open) {
+        int start = open + 1, end = start;
+        while (end < line.length() && end - start <= 256 && line.charAt(end) != ']'
+                && line.charAt(end) != '[') end++;
+        if (!line.startsWith("](", end)) return null;
+        int depth = 1;
+        for (int close = end + 2; close < line.length() && close - end <= 4098; close++) {
+            char c = line.charAt(close);
+            if (c == '\\') close++;
+            else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0)
+                return new Link(line.substring(start, end), line.substring(end + 2, close).strip(), close + 1);
+        }
+        return null;
     }
 
     private static String resolve(String path, String cwd) {

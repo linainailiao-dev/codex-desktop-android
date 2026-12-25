@@ -10,14 +10,7 @@ import android.widget.ImageView;
 import com.ai.codex.R;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
-import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -33,8 +26,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Recycle visible rows. Append plain streaming text and format only the final message. */
 final class MessageList extends ListView {
@@ -45,6 +36,7 @@ final class MessageList extends ListView {
     private Map<String, CommandSummary> groups = Map.of();
     private final Map<String, String> commandParents = new HashMap<>();
     private final ChatTextActions actions;
+    private final ChatMarkdown markdown;
     private final Paint branch = new Paint();
     private String motionKey = "";
     private float reveal = 1f;
@@ -57,6 +49,7 @@ final class MessageList extends ListView {
         super(ui.activity);
         this.ui = ui;
         actions = new ChatTextActions(ui, quote);
+        markdown = new ChatMarkdown(ui, actions);
         branch.setColor(ui.line);
         branch.setStrokeWidth(Math.max(1, ui.dp(1)));
         setItemsCanFocus(true);
@@ -317,6 +310,7 @@ final class MessageList extends ListView {
             addView(photos, -1, -2);
             body.setLineSpacing(ui.dp(2), 1.06f);
             actions.selectable(body, () -> bound == null ? "" : bound.text());
+            markdown.enableLinks(body);
             caption.setOnClickListener(v -> {
                 if (bound.kind() == Timeline.Kind.TOOL) inspect(bound);
                 else if (bound.kind() != Timeline.Kind.IMAGES) textMenu(v);
@@ -450,9 +444,9 @@ final class MessageList extends ListView {
             String visible = Protocol.limit(text, 24000);
             boolean truncated = text.length() > 24000;
             if (truncated) visible += "\n\n轻点查看全文";
-            body.setOnClickListener(truncated ? v -> inspect(bound) : null);
+            body.setOnClickListener(truncated ? v -> inspect(bound, true) : null);
             if (row.streaming()) body.setText(visible, TextView.BufferType.EDITABLE);
-            else body.setText(user || note ? visible : markdown(visible));
+            else body.setText(note ? visible : markdown.render(visible, !user));
         }
     }
 
@@ -463,71 +457,24 @@ final class MessageList extends ListView {
         return shortText.isEmpty() ? "" : "   " + shortText;
     }
 
-    private void inspect(Timeline.Row row) {
+    private void inspect(Timeline.Row row) { inspect(row, false); }
+
+    private void inspect(Timeline.Row row, boolean formatted) {
         if (row.text().isBlank()) return;
         TextView content = ui.label(row.text(), 15, ui.ink, false);
         if (row.kind() == Timeline.Kind.TOOL) content.setTypeface(Typeface.MONOSPACE);
         actions.selectable(content, row::text);
+        if (formatted && !row.streaming() && (row.kind() == Timeline.Kind.ASSISTANT
+                || row.kind() == Timeline.Kind.USER || row.kind() == Timeline.Kind.PLAN)) {
+            markdown.enableLinks(content);
+            content.setText(markdown.render(row.text(), row.kind() != Timeline.Kind.USER));
+        }
         ui.pad(content, 22, 12, 22, 12);
         ScrollView scroll = new ScrollView(ui.activity);
         scroll.addView(content);
-        AlertDialog dialog = ui.dialog(row.title().isEmpty() ? "消息原文" : row.title()).setView(scroll)
+        AlertDialog dialog = ui.dialog(row.title().isEmpty() ? (formatted ? "消息全文" : "消息原文") : row.title()).setView(scroll)
                 .setPositiveButton("复制", (d, i) -> ui.copy(row.text()))
                 .setNegativeButton("关闭", null).create();
         dialog.show();
-    }
-
-    private static final Pattern INLINE = Pattern.compile("\\*\\*([^*\\n]+)\\*\\*|\u0060([^\u0060\\n]+)\u0060");
-    private static final String FENCE = "\u0060\u0060\u0060";
-
-    private CharSequence markdown(String input) {
-        SpannableStringBuilder out = new SpannableStringBuilder();
-        boolean code = false;
-        for (String line : input.split("\n", -1)) {
-            if (line.startsWith(FENCE)) { code = !code; continue; }
-            int start = out.length();
-            if (code) {
-                out.append(line);
-                mono(out, start);
-            } else {
-                int heading = 0;
-                while (heading < line.length() && heading < 6 && line.charAt(heading) == '#') heading++;
-                if (heading > 0 && line.startsWith(" ", heading)) line = line.substring(heading + 1);
-                else heading = 0;
-                if (line.startsWith("- ") || line.startsWith("* ")) line = "•  " + line.substring(2);
-                Matcher matcher = INLINE.matcher(line);
-                int pos = 0;
-                while (matcher.find()) {
-                    out.append(line, pos, matcher.start());
-                    int begin = out.length();
-                    if (matcher.group(1) != null) {
-                        out.append(matcher.group(1));
-                        span(out, begin, new StyleSpan(Typeface.BOLD));
-                    } else {
-                        out.append(matcher.group(2));
-                        mono(out, begin);
-                    }
-                    pos = matcher.end();
-                }
-                out.append(line, pos, line.length());
-                if (heading > 0) {
-                    span(out, start, new StyleSpan(Typeface.BOLD));
-                    span(out, start, new RelativeSizeSpan(heading <= 2 ? 1.15f : 1.04f));
-                }
-            }
-            out.append('\n');
-        }
-        if (out.length() == 0) return input;
-        return out.delete(out.length() - 1, out.length());
-    }
-
-    private void mono(SpannableStringBuilder out, int start) {
-        span(out, start, new TypefaceSpan("monospace"));
-        span(out, start, new RelativeSizeSpan(.94f));
-        span(out, start, new BackgroundColorSpan(ui.surface));
-    }
-
-    private static void span(SpannableStringBuilder out, int start, Object style) {
-        if (start < out.length()) out.setSpan(style, start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 }

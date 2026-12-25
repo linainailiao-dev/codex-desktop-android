@@ -2,7 +2,9 @@
 
 在 Android 手机上打开项目，让 Codex 读代码、改文件、执行命令。应用启动后直接进入原生聊天，重新打开时回到上次选中的会话。
 
-[使用手册](docs/native-chat.md) · [构建 APK](docs/build.md) · [版本记录](CHANGELOG.md) · [安全说明](SECURITY.md)
+[下载更新包](https://github.com/linainailiao-dev/codex-desktop-android/releases/latest) · [使用手册](docs/native-chat.md) · [构建 APK](docs/build.md) · [版本记录](CHANGELOG.md) · [安全说明](SECURITY.md)
+
+> **安装提示**　1.0.0.27 提供 ARM64 更新包，适合已初始化的同签名 Codex Native。首次安装需要完整包。
 
 ## 界面预览
 
@@ -26,7 +28,7 @@
 
 一个会话在编译时，可以切到另一个项目查问题。运行中的会话会在原项目下高亮，遇到审批请求时显示「待确认」。点回那条会话就能处理，停止键只影响眼前的任务。多个会话同时修改同一文件可能互相覆盖。
 
-- **带上文件。** 点回形针选择文件，长按可以引用文件夹。对话里的本地文件链接会显示为附件卡片，轻点交给系统应用打开。
+- **带上文件。** 点回形针选择文件，长按可以引用文件夹。图片可以直接在对话里放大查看，其他文件交给系统应用打开。点 Markdown 网页链接可跳转到浏览器或关联应用。
 - **看执行过程。** 点开命令摘要查看终端输出。需要补充要求时，在任务支持插话的情况下直接发送即可。
 - **调整模型。** 点输入框下方的模型名，选择模型和思考强度。运行中切换后，后端确认的新设置从下一次模型请求生效。每条会话会记住自己的选择。
 - **切换账号。** 所有任务结束后可切换渠道。各渠道独立设置默认模型，项目和会话共用。切换后继续发送消息，所需的对话上下文会交给新供应商。
@@ -41,6 +43,6 @@
 
 ## 来源与许可
 
-Codex Native 是独立维护的 Android 分支，与 OpenAI 官方产品没有隶属关系。项目从 [JinShichang/codex-desktop-android 1.0.0.12](https://github.com/JinShichang/codex-desktop-android/tree/8cd7e78b84d55407b496d5649cc8bdf6d2786777) 分出。2026-12-25 的 [1.0.0.26](CHANGELOG.md) 已加入原生聊天、多会话、附件、渠道管理和会话恢复。
+Codex Native 是独立维护的 Android 分支，与 OpenAI 官方产品没有隶属关系。项目从 [JinShichang/codex-desktop-android 1.0.0.12](https://github.com/JinShichang/codex-desktop-android/tree/8cd7e78b84d55407b496d5649cc8bdf6d2786777) 分出。截至 2026-12-25，本分支已加入原生聊天、多会话、图片预览、渠道管理和会话恢复，详见[变更记录](CHANGELOG.md)。
 
 Android 宿主和适配代码沿用 [GPL-3.0-or-later](LICENSE)。感谢 [FoldGPT](https://github.com/pironjulien/FoldGPT)、[Codex CLI](https://github.com/openai/codex)、[Termux](https://github.com/termux/termux-packages) 和 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 等项目的贡献者。各组件的许可和署名见[授权说明](LEGAL.md)、[第三方声明](THIRD_PARTY_NOTICES.md)和[手机控制组件声明](third-party/dsh-go-phone/THIRD_PARTY_NOTICES.md)。
