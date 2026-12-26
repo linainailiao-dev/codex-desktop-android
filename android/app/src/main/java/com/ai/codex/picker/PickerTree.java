@@ -7,8 +7,8 @@ import java.util.*;
 import java.util.function.*;
 
 /** Flat rows for just the expanded branches; enumeration is performed by the caller off the UI thread. */
-final class PickerTree {
-    record Entry(File file,boolean folder,long bytes,long modified){}
+public final class PickerTree {
+    public record Entry(File file,boolean folder,long bytes,long modified){}
     record Row(Entry item,int depth,String note){}
     record Listing(List<Entry> entries,PickerOrder order){}
     private final Map<File,Listing> children=new HashMap<>();
@@ -51,6 +51,13 @@ final class PickerTree {
         List<Entry> child=listing.entries();
         if(child.isEmpty())out.add(new Row(e,depth+1,"没有可选的子项"));
         else for(Entry i:child)append(out,i,depth+1,orders,request);
+    }
+    /** One directory, using the same validation and ordering as the picker. Call off the UI thread. */
+    public static List<Entry> children(PickPaths paths, File dir, Predicate<File> visible) throws IOException {
+        List<Entry> files = read(paths, dir, false, null);
+        files.removeIf(entry -> !visible.test(entry.file()));
+        files.sort(PickerOrder.DEFAULT.comparator());
+        return files;
     }
     static List<Entry> read(PickPaths paths,File dir,boolean onlyDirs,File special)throws IOException{
         List<Entry> rows=new ArrayList<>();

@@ -30,6 +30,15 @@ import java.util.Map;
 /** Recycle visible rows. Append plain streaming text and format only the final message. */
 final class MessageList extends ListView {
     private final ChatStyle ui;
+    private java.util.function.Consumer<Timeline.Row> onAgent;
+    private String assistant = "Codex";
+
+    void agentLinks(java.util.function.Consumer<Timeline.Row> open) { onAgent = open; }
+    void assistantName(String name) { assistant = name; }
+
+    private boolean linked(Timeline.Row row) {
+        return row.kind() == Timeline.Kind.SUBTASK && !row.agentIds().isEmpty() && onAgent != null;
+    }
     private final Messages adapter = new Messages();
     private List<Timeline.Row> data = List.of();
     private List<Timeline.Row> source = List.of();
@@ -43,7 +52,7 @@ final class MessageList extends ListView {
     private ValueAnimator motion;
     private final Set<String> expanded = new HashSet<>();
     private boolean alignEnd, touching, readingCommands;
-    private int gesture;
+    private int gesture, retries;
 
     MessageList(ChatStyle ui, java.util.function.Consumer<String> quote) {
         super(ui.activity);
@@ -95,6 +104,9 @@ final class MessageList extends ListView {
         if (rows == source && !reset) return;
         source = rows;
         if (reset) {
+            gesture++;
+            touching = false;
+            retries = 0;
             actions.clear();
             cancelMotion();
             expanded.clear();
@@ -111,6 +123,7 @@ final class MessageList extends ListView {
         boolean contentOnly = !reset && delta == 0;
         data = next;
         alignEnd = pin;
+        if (pin) retries = 0;
         if (contentOnly) {
             for (int i = 0; i < getChildCount() && i + first < data.size(); i++)
                 ((Cell) getChildAt(i)).bind(data.get(i + first));
@@ -190,8 +203,10 @@ final class MessageList extends ListView {
     void latest() {
         if (data.isEmpty()) return;
         readingCommands = false;
+        gesture++;
+        retries = 0;
         alignEnd = true;
-        setSelection(data.size() - 1);
+        setSelectionFromTop(data.size() - 1, 0);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -209,24 +224,24 @@ final class MessageList extends ListView {
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        if (!alignEnd) return;
-        alignEnd = false;
-        if (getChildCount() == 0 || getLastVisiblePosition() != data.size() - 1) return;
-        View last = getChildAt(getChildCount() - 1);
-        int overflow = last.getBottom() - (getHeight() - getPaddingBottom());
-        if (overflow <= 0) return;
-        int available = getHeight() - getPaddingTop() - getPaddingBottom();
-        if (overflow < available) scrollListBy(overflow);
-        else {
-            // setSelection alone positions a tall final answer at its first line.
-            int offset = available - last.getHeight();
-            int position = data.size() - 1;
-            int current = gesture;
-            post(() -> {
-                if (current == gesture && position == data.size() - 1 && getLastVisiblePosition() == position)
-                    setSelectionFromTop(position, offset);
-            });
+        if (!alignEnd || touching || data.isEmpty() || getHeight() <= getPaddingTop() + getPaddingBottom()) return;
+        // A new adapter snapshot can be laid out against the old viewport first.
+        // Keep following the last row while the drawer, IME and image heights settle.
+        int position = data.size() - 1;
+        boolean visible = getChildCount() > 0 && getLastVisiblePosition() == position;
+        View last = visible ? getChildAt(getChildCount() - 1) : null;
+        int room = getHeight() - getPaddingTop() - getPaddingBottom();
+        if (last != null && last.getBottom() <= getHeight() - getPaddingBottom() + 1) {
+            retries = 0;
+            return;
         }
+        if (retries++ >= 4) return;
+        int offset = last == null ? 0 : room - last.getHeight();
+        int ticket = ++gesture;
+        postOnAnimation(() -> {
+            if (alignEnd && ticket == gesture && !touching && position == data.size() - 1)
+                setSelectionFromTop(position, offset);
+        });
     }
 
     private final class Messages extends BaseAdapter {
@@ -241,11 +256,60 @@ final class MessageList extends ListView {
         }
     }
 
+    /** Keep time and token counts together, even when large type needs two lines. */
+    private final class UsageFooter extends LinearLayout {
+        private final TextView amount = stat(R.drawable.ic_chat_tokens);
+        private final TextView elapsed = stat(R.drawable.ic_chat_time);
+
+        UsageFooter() {
+            super(ui.activity);
+            setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            setBaselineAligned(false);
+            addView(amount, -2, -2);
+            addView(elapsed, -2, -2);
+        }
+
+        private TextView stat(int id) {
+            var label = ui.label("", 12, ui.muted, false);
+            var icon = ui.activity.getDrawable(id).mutate();
+            icon.setTint(ui.muted);
+            icon.setBounds(0, 0, ui.dp(15), ui.dp(15));
+            label.setCompoundDrawablesRelative(icon, null, null, null);
+            label.setCompoundDrawablePadding(ui.dp(5));
+            label.setGravity(Gravity.CENTER_VERTICAL);
+            label.setFontFeatureSettings("tnum");
+            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ui.pad(label, 0, 3, 0, 3);
+            return label;
+        }
+
+        void show(String text) {
+            int split = text.indexOf(TokenUsage.SEPARATOR);
+            amount.setText(split < 0 ? text : text.substring(0, split));
+            elapsed.setVisibility(split < 0 ? GONE : VISIBLE);
+            elapsed.setText(split < 0 ? "" : text.substring(split + TokenUsage.SEPARATOR.length()));
+            setContentDescription(text);
+            setVisibility(VISIBLE);
+        }
+
+        @Override protected void onMeasure(int width, int height) {
+            float needed = amount.getPaint().measureText(amount.getText().toString())
+                    + elapsed.getPaint().measureText(elapsed.getText().toString()) + ui.dp(63);
+            boolean stack = MeasureSpec.getMode(width) != MeasureSpec.UNSPECIFIED && needed > MeasureSpec.getSize(width);
+            int orientation = stack ? VERTICAL : HORIZONTAL;
+            if (orientation != getOrientation()) setOrientation(orientation);
+            int gap = stack ? 0 : ui.dp(18);
+            if (amount.getPaddingRight() != gap) amount.setPadding(0, ui.dp(3), gap, ui.dp(3));
+            super.onMeasure(width, height);
+        }
+    }
+
     private final class Cell extends LinearLayout {
         final TextView caption = ui.label("", 13, ui.muted, true);
         final TextView body = ui.label("", 16, ui.ink, false);
         final ChatImageStrip photos = new ChatImageStrip(ui);
         ChatFileCards files;
+        UsageFooter footer;
         final LinearLayout heading = ui.row();
         final ImageView terminal = new ImageView(ui.activity);
         final TextView command = ui.label("", 13, ui.muted, false);
@@ -312,7 +376,9 @@ final class MessageList extends ListView {
             actions.selectable(body, () -> bound == null ? "" : bound.text());
             markdown.enableLinks(body);
             caption.setOnClickListener(v -> {
-                if (bound.kind() == Timeline.Kind.TOOL) inspect(bound);
+                if (bound.kind() == Timeline.Kind.WEB && !bound.sites().isEmpty()) openSites(bound);
+                else if (linked(bound)) onAgent.accept(bound);
+                else if (bound.tool()) inspect(bound);
                 else if (bound.kind() != Timeline.Kind.IMAGES) textMenu(v);
             });
             caption.setOnLongClickListener(v -> { textMenu(v); return true; });
@@ -371,7 +437,8 @@ final class MessageList extends ListView {
             if (child && open) {
                 if (shell == null) {
                     shell = new ShellPanel(ui, actions);
-                    addView(shell, -1, -2);
+                    int at = files == null ? getChildCount() : indexOfChild(files);
+                    addView(shell, at, new LayoutParams(-1, -2));
                 }
                 shell.setVisibility(VISIBLE);
                 shell.bind(row);
@@ -386,13 +453,33 @@ final class MessageList extends ListView {
             if (bound != null && !bound.key().equals(row.key()) && hasFocus()) clearFocus();
             boolean images = row.kind() == Timeline.Kind.IMAGES;
             photos.bind(images ? row.images() : List.of());
-            if (!row.files().paths().isEmpty() && files == null) {
+            // Collapsed groups expose just the changed files. Expanded groups attach
+            // each card to its command without duplicating the group's list.
+            var cards = group != null && expandedNow ? ChatFiles.NONE : row.files();
+            if (!cards.paths().isEmpty() && files == null) {
                 files = new ChatFileCards(ui, null);
                 addView(files, -1, -2);
             }
-            if (files != null) files.bind(row.files().paths());
+            if (files != null) files.bind(cards);
             parentKey = parent;
             open = expandedNow;
+            if (row.kind() == Timeline.Kind.NOTICE && row.key().startsWith("usage/")) {
+                bound = row;
+                heading.setVisibility(GONE);
+                caption.setVisibility(GONE);
+                body.setVisibility(GONE);
+                if (shell != null) shell.setVisibility(GONE);
+                setGravity(Gravity.START);
+                ui.pad(this, 0, 0, 0, 13);
+                if (footer == null) {
+                    footer = new UsageFooter();
+                    footer.setOnLongClickListener(v -> { textMenu(v); return true; });
+                    addView(footer, -1, -2);
+                }
+                footer.show(row.text());
+                return;
+            }
+            if (footer != null) footer.setVisibility(GONE);
             if (group != null || parent != null) {
                 bound = row;
                 commandRow(row, group);
@@ -400,7 +487,7 @@ final class MessageList extends ListView {
             }
             heading.setVisibility(GONE);
             if (shell != null) shell.setVisibility(GONE);
-            boolean tool = row.kind() == Timeline.Kind.TOOL;
+            boolean tool = row.tool();
             boolean user = row.kind() == Timeline.Kind.USER;
             boolean note = row.kind() == Timeline.Kind.NOTICE;
             if (bound != null && bound.key().equals(row.key()) && bound.kind() == row.kind()
@@ -422,8 +509,13 @@ final class MessageList extends ListView {
             int space = tool ? 3 : 10;
             ui.pad(this, user ? 32 : 0, space, 0, space);
             caption.setVisibility(user || note ? GONE : VISIBLE);
-            String title = row.title().isEmpty() ? (images ? "图片" : "Codex") : row.title();
-            caption.setText(tool ? title + preview(row) + (row.streaming() ? "  ·  执行中" : "  ›") : title);
+            String title = row.title().isEmpty() ? (images ? "图片" : assistant) : row.title();
+            caption.setText(!row.sites().isEmpty() ? title + " · " + (row.sites().size() == 1
+                    ? row.sites().get(0).host() + "  ·  打开网页 ›" : row.sites().size() + " 个来源 ›")
+                    : linked(row) ? title + "  ·  查看会话 ›"
+                    : row.kind() == Timeline.Kind.SUBTASK ? title + "  ·  查看详情 ›"
+                    : tool && !row.files().paths().isEmpty() ? title + "  ·  查看差异 ›"
+                    : tool ? title + preview(row) + (row.streaming() ? "  ·  执行中" : "  ›") : title);
             caption.setTextColor(tool && row.streaming() ? ui.accent : ui.muted);
             caption.setBackground(tool ? ui.ripple(ui.surface, 10) : null);
             ui.pad(caption, tool ? 12 : 0, tool ? 9 : 0, tool ? 12 : 0, tool ? 9 : 4);
@@ -457,24 +549,70 @@ final class MessageList extends ListView {
         return shortText.isEmpty() ? "" : "   " + shortText;
     }
 
-    private void inspect(Timeline.Row row) { inspect(row, false); }
+    private void openSites(Timeline.Row row) {
+        if (!(ui.activity instanceof NativeChatActivity host)) { inspect(row); return; }
+        if (row.sites().size() == 1) {
+            host.preview(android.net.Uri.parse(row.sites().get(0).url()));
+            return;
+        }
+        var scroll = new ScrollView(host);
+        var list = ui.column();
+        ui.pad(list, 16, 8, 16, 8);
+        scroll.addView(list);
+        if (!row.text().isBlank()) {
+            var query = ui.label(Protocol.limit(row.text(), 200), 14, ui.muted, false);
+            ui.pad(query, 4, 6, 4, 10);
+            list.addView(query);
+        }
+        var dialog = ui.dialog("网页来源").setView(scroll).setNegativeButton("关闭", null).create();
+        for (var site : row.sites()) {
+            var card = ui.card(list, 12);
+            card.setBackground(ui.ripple(ui.surface, 14));
+            var label = ui.label(site.title().isBlank() ? site.host() : site.title(), 15, ui.ink, true);
+            label.setMaxLines(2);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(label);
+            var location = ui.label(site.title().isBlank() ? site.url() : site.host(), 13, ui.accent, false);
+            ui.single(location);
+            ui.pad(location, 0, 4, 0, 0);
+            location.setTextDirection(View.TEXT_DIRECTION_LTR);
+            card.addView(location);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> {
+                dialog.dismiss();
+                host.preview(android.net.Uri.parse(site.url()));
+            });
+            card.setOnLongClickListener(v -> { ui.copy(site.url()); return true; });
+        }
+        dialog.show();
+    }
+
+    void inspect(Timeline.Row row) { inspect(row, false); }
 
     private void inspect(Timeline.Row row, boolean formatted) {
-        if (row.text().isBlank()) return;
+        if (row.text().isBlank()) {
+            if (row.tool()) ui.dialog(row.title().isBlank() ? "工具详情" : row.title())
+                    .setMessage(row.streaming() ? "正在执行，暂时没有输出。" : "这条记录没有附带详细输出。")
+                    .setPositiveButton("关闭", null).show();
+            return;
+        }
         TextView content = ui.label(row.text(), 15, ui.ink, false);
         if (row.kind() == Timeline.Kind.TOOL) content.setTypeface(Typeface.MONOSPACE);
         actions.selectable(content, row::text);
-        if (formatted && !row.streaming() && (row.kind() == Timeline.Kind.ASSISTANT
-                || row.kind() == Timeline.Kind.USER || row.kind() == Timeline.Kind.PLAN)) {
-            markdown.enableLinks(content);
-            content.setText(markdown.render(row.text(), row.kind() != Timeline.Kind.USER));
-        }
         ui.pad(content, 22, 12, 22, 12);
         ScrollView scroll = new ScrollView(ui.activity);
         scroll.addView(content);
-        AlertDialog dialog = ui.dialog(row.title().isEmpty() ? (formatted ? "消息全文" : "消息原文") : row.title()).setView(scroll)
+        String title = row.kind() == Timeline.Kind.SUBTASK ? "子任务详情"
+                : row.title().isEmpty() ? (formatted ? "消息全文" : "消息原文") : row.title();
+        AlertDialog dialog = ui.dialog(title).setView(scroll)
                 .setPositiveButton("复制", (d, i) -> ui.copy(row.text()))
                 .setNegativeButton("关闭", null).create();
+        if (formatted && !row.streaming() && (row.kind() == Timeline.Kind.ASSISTANT
+                || row.kind() == Timeline.Kind.USER || row.kind() == Timeline.Kind.PLAN)) {
+            var full = new ChatMarkdown(ui, actions, dialog::dismiss);
+            full.enableLinks(content);
+            content.setText(full.render(row.text(), row.kind() != Timeline.Kind.USER));
+        }
         dialog.show();
     }
 }

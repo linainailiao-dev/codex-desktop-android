@@ -10,7 +10,6 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AbsListView;
 import android.widget.EditText;
@@ -46,6 +45,8 @@ final class ChatScreen {
     private final LinearLayout page, bar, welcome, recent, composer, banner;
     private final TextView title, status, permissions, project, earlier, bannerText, retry, steer;
     final ModelPicker picker;
+    private final ContextRing contextRing;
+    private static final int RING_WIDTH = 42;
     private boolean canSteer;
     private final MessageList messages;
     private final ScrollView landing;
@@ -54,8 +55,9 @@ final class ChatScreen {
     final ImageButton menu;
     final EditText input;
     final ChatSidebar sidebar;
+    final Workbench workbench;
     private TextView signIn;
-    private boolean ready, working, blocked, keyboard, compact, moreTurns;
+    private boolean ready, working, blocked, compact, moreTurns;
     private List<ChatSession.ThreadInfo> shortcuts = List.of();
 
     ChatScreen(NativeChatActivity host, ChatStyle ui) {
@@ -102,6 +104,7 @@ final class ChatScreen {
         FrameLayout viewport = new FrameLayout(host);
         page.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         messages = new MessageList(ui, this::quote);
+        messages.agentLinks(this::showAgents);
         viewport.addView(messages, -1, -1);
         jump = ui.icon(R.drawable.ic_chat_down, "回到最新消息", messages::latest);
         jump.setBackground(ui.ripple(ui.surface, 24));
@@ -139,7 +142,7 @@ final class ChatScreen {
         page.addView(banner, bannerParams);
 
         composer = ui.column();
-        ui.pad(composer, 12, 2, 12, 10);
+        ui.pad(composer, 12, 2, 12, 0);
         project = ui.action("", ui.muted, 0, host::projectMenu);
         ui.single(project);
         project.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -200,8 +203,12 @@ final class ChatScreen {
         chooser.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         chooser.addView(picker.button, -2, -2);
         LinearLayout.LayoutParams pickerRoom = ui.flex();
-        pickerRoom.setMarginEnd(ui.dp(4));
         controls.addView(chooser, pickerRoom);
+        chooser.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) picker.available(r - l);
+        });
+        contextRing = new ContextRing(ui, host::contextUsage);
+        controls.addView(contextRing, ui.dp(RING_WIDTH), ui.dp(46));
         controls.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol) fitControls(r - l);
         });
@@ -223,38 +230,46 @@ final class ChatScreen {
             return true;
         });
         page.addView(composer, -1, -2);
+        workbench = new Workbench(host, ui, page, input, this::quote, picker::close);
         installInsets();
         // Keep the popup in this window so an open keyboard and the unsent draft stay in place.
         FrameLayout root = new FrameLayout(host);
-        root.addView(page, -1, -1);
+        root.addView(workbench, -1, -1);
         root.addView(picker, -1, -1);
         sidebar = new ChatSidebar(host, ui, root);
-        page.requestApplyInsets();
+        workbench.requestApplyInsets();
     }
 
     private void installInsets() {
-        host.getWindow().setDecorFitsSystemWindows(false);
+        var window = host.getWindow();
+        window.setDecorFitsSystemWindows(false);
+        window.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            window.setNavigationBarDividerColor(android.graphics.Color.TRANSPARENT);
+            window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        }
         if (Build.VERSION.SDK_INT >= 35)
             page.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
-        page.setOnApplyWindowInsetsListener((view, window) -> {
-            Insets insets = window.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.ime());
+        workbench.setOnApplyWindowInsetsListener((view, frame) -> {
+            Insets insets = frame.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.mandatorySystemGestures());
             int available = view.getWidth() - insets.left - insets.right;
             int inset = Math.max(0, (available - ui.dp(780)) / 2);
-            keyboard = window.isVisible(WindowInsets.Type.ime());
-            view.setPadding(insets.left + inset, insets.top, insets.right + inset, insets.bottom);
+            page.setPadding(insets.left + inset, insets.top, insets.right + inset, 0);
+            workbench.insets(insets, frame.getInsets(WindowInsets.Type.ime()).bottom);
             fitHeight();
-            return window;
+            return frame;
         });
         page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l != or - ol) v.requestApplyInsets();
+            if (r - l != or - ol) workbench.requestApplyInsets();
             fitHeight();
         });
-        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        page.post(() -> {
-            WindowInsetsController controller = page.getWindowInsetsController();
-            if (controller != null) controller.setSystemBarsAppearance(ui.dark ? 0 : bars, bars);
-        });
+    }
+
+    private void showAgents(Timeline.Row row) {
+        picker.close();
+        workbench.openAgent(row);
     }
 
     void closeModelPicker() { picker.close(); }
@@ -262,6 +277,7 @@ final class ChatScreen {
     void backgrounded() {
         // Leave the draft and selection intact, but don't let Android restore a focused editor.
         sidebar.backgrounded();
+        workbench.backgrounded();
         if (!input.hasFocus()) return;
         page.requestFocus();
         var controller = page.getWindowInsetsController();
@@ -304,9 +320,10 @@ final class ChatScreen {
     }
 
     private void fitControls(int width) {
+        width -= ui.dp(RING_WIDTH);
         boolean tight = width < ui.dp(334);
         permissions.setTextSize(tight ? 12 : 13);
-        permissions.setMaxWidth(Math.min(ui.dp(118), Math.max(ui.dp(54), width - ui.dp(96 + 152))));
+        permissions.setMaxWidth(Math.min(ui.dp(118), Math.max(ui.dp(60), width - ui.dp(96 + 142))));
         permissionIcons(width);
         picker.fit(width);
     }
@@ -332,14 +349,14 @@ final class ChatScreen {
         set(permissions, access.applying() || access.queued() != null ? "切换中…" : mode.label);
         permissions.setContentDescription("权限模式，当前" + access.current().label
                 + (access.queued() == null ? "" : "，切换到" + access.queued().label));
-        permissionIcons(((View) permissions.getParent()).getWidth());
+        permissionIcons(((View) permissions.getParent()).getWidth() - ui.dp(RING_WIDTH));
     }
 
     private void fitHeight() {
         int available = page.getHeight() - page.getPaddingTop() - page.getPaddingBottom();
         if (available <= 0) return;
         boolean narrow = available < ui.dp(360);
-        compact = keyboard && available < ui.dp(270);
+        compact = available < ui.dp(270);
         int lines = compact ? 1 : narrow ? 2 : 5;
         if (input.getMaxLines() != lines) input.setMaxLines(lines);
         if (bannerText.getMaxLines() != (narrow ? 1 : 3)) bannerText.setMaxLines(narrow ? 1 : 3);
@@ -432,6 +449,7 @@ final class ChatScreen {
         ChatSession.State old = previous;
         previous = connected ? s : null;
         sidebar.changed(previous);
+        workbench.changed(previous);
         boolean allowSteer = connected && !s.steerTurn().isEmpty();
         if (canSteer != allowSteer) {
             canSteer = allowSteer;
@@ -439,6 +457,8 @@ final class ChatScreen {
             sendState();
         }
         picker.changed(connected ? s : null);
+        contextRing.show(connected ? s.usage() : TokenUsage.Context.EMPTY);
+        if (contextRing.isEnabled() != connected) ui.enable(contextRing, connected);
         // Most running frames only contain text deltas. Refresh the controls
         // when a next-turn setting changes, otherwise leave the editor alone.
         if (connected && old != null && s.phase() == ChatSession.Phase.RUNNING && old.phase() == s.phase()
@@ -474,7 +494,7 @@ final class ChatScreen {
                     case CONNECTING -> "正在连接本地后端…";
                     case OPENING -> "正在打开会话…";
                     case EDITING -> "正在更新会话…";
-                    case SENDING -> "正在发送…";
+                    case SENDING -> s.progress().isEmpty() ? "正在发送…" : s.progress();
                     case RUNNING -> s.progress();
                     case STOPPING -> "正在停止…";
                     case READY -> "本地后端已连接";
@@ -507,7 +527,8 @@ final class ChatScreen {
         set(bannerText, note);
         if (connected) {
             if (empty && !opening) recent(s.history());
-            boolean reset = !s.threadId().equals(previousThread);
+            boolean reset = old == null || old.selection() != s.selection() || !s.threadId().equals(previousThread)
+                    || old.loadingEarlier() && !s.loadingEarlier() && old.rows().isEmpty();
             messages.update(s.rows(), reset);
             previousThread = s.threadId();
             set(project, s.projectName());

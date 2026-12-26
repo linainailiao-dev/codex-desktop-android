@@ -22,7 +22,8 @@ import java.util.function.Consumer;
 
 /** Launcher shortcut. Never interprets prompts, paths, credentials or actions from launch intents. */
 public final class NativeChatActivity extends Activity implements NativeChatService.Listener {
-    private static final int PROJECT = 301, REFERENCES = 302;
+    private static final int PROJECT = 301, REFERENCES = 302, ACCOUNT_JSON = 303, SOURCE = 304;
+    private Consumer<android.net.Uri> jsonResult;
     private static volatile boolean visible;
     public static boolean isVisible() { return visible; }
 
@@ -81,6 +82,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
             submitted = saved.getString("submitted", "");
             openDesktop = saved.getBoolean("desktop");
             restoreSidebar = saved.getBoolean("sidebar");
+            if (restoreSidebar) screen.sidebar.restore(saved);
+            screen.workbench.restore(saved);
             restoreSettings = saved.getBoolean("settings");
             restoreProviders = saved.getString("providerPage");
             deferredPick = saved.getStringArrayList("picked");
@@ -116,6 +119,7 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
             stopped = false;
             render(state, failure, closing);
         }
+        screen.workbench.foregrounded();
     }
 
     @Override protected void onStop() {
@@ -164,6 +168,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         out.putBooleanArray("pickedFolders", pickedFolders);
         out.putBoolean("desktop", openDesktop);
         out.putBoolean("sidebar", screen.sidebar.visible());
+        if (screen.sidebar.visible()) screen.sidebar.save(out);
+        screen.workbench.save(out);
         out.putBoolean("settings", preferences.showing());
         if (providers.showing()) out.putString("providerPage", providers.route());
         if (deferredPick != null) {
@@ -180,6 +186,7 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         threadActions.close();
         quotaDialog.close();
         screen.closeModelPicker();
+        screen.workbench.release();
         screen.sidebar.release();
         providers.close();
         preferences.close();
@@ -187,8 +194,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
     }
 
     @Override public void onBackPressed() {
-        if (screen.sidebar.visible()) screen.sidebar.close();
-        else if (!screen.picker.back()) super.onBackPressed();
+        if (screen.sidebar.visible()) screen.sidebar.back();
+        else if (!screen.picker.back() && !screen.workbench.back()) super.onBackPressed();
     }
 
     @Override public void render(ChatSession.State next, String error, boolean exiting) {
@@ -230,7 +237,7 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         if (exiting || !error.isEmpty() || next == null) {
             threadActions.close();
             quotaDialog.close();
-        } else quotaDialog.changed(next.account());
+        } else quotaDialog.changed(next.account(), next.usage());
         preferences.changed(exiting || !error.isEmpty() ? null : next);
         providers.changed(exiting || !error.isEmpty() ? null : next);
         if (next != null && next.phase() != ChatSession.Phase.CONNECTING && !exiting && error.isEmpty()) {
@@ -262,6 +269,13 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         if (service != null && state != null && !closing && failure.isEmpty()) service.act(state.selection(), action);
     }
 
+    void batch(long expected, ChatSession.BatchAction action, java.util.List<ChatSession.ThreadInfo> items,
+               ChatSession.BatchReply reply) {
+        if (service != null && state != null && !closing && failure.isEmpty())
+            service.batch(expected, action, items, reply);
+        else reply.complete(false, "当前连接不可用，请稍后重试");
+    }
+
     void sendOrStop() {
         if (state == null || closing) return;
         if (state.working()) { act(ChatSession::stop); return; }
@@ -269,6 +283,12 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         String prompt = screen.draft().message();
         if (prompt.isBlank()) return;
         if (prompt.length() > 64000) { ui.toast("文字和附件路径合计超过 64000 个字符，请分批发送"); return; }
+        var active = state.profiles().active();
+        if (active.direct() && active.expired()) {
+            ui.toast("BPS 授权已过期，更新授权后可继续发送");
+            providers.open(state, active.id());
+            return;
+        }
         if (!state.profiles().api() && state.account().loaded() && state.account().required() && !state.account().signedIn()
                 && state.settings().provider().equals("openai")) {
             providers();
@@ -295,6 +315,14 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         act(s -> s.steer(target, id, text));
     }
 
+    TerminalSessions terminals() { return service == null ? null : service.terminals; }
+
+    void openSource(String path, java.util.List<ChatFiles.Spot> locations) {
+        if (!closing) screen.workbench.openSource(path, locations);
+    }
+
+    void preview(android.net.Uri uri) { screen.workbench.preview(uri); }
+
     void history() { if (state != null && !closing) screen.sidebar.open(); }
     void providers() {
         if (state == null || closing || !failure.isEmpty() || state.phase() == ChatSession.Phase.CONNECTING) {
@@ -304,15 +332,24 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         providers.open(state, "");
     }
 
-    void profile(ProviderProfiles.Action action, ProviderProfiles.Entry item, ProviderSecrets input, ProviderProfiles.Choice choice, Consumer<String> reply) {
-        if (service != null && state != null && !closing && failure.isEmpty() && state.canSwitchProvider())
-            service.profile(state.selection(), action, item, input, choice, reply);
-        else reply.accept("请等待所有任务和登录操作结束后再试");
+    void profile(ProviderProfiles.Action action, ProviderProfiles.Entry item, ProviderSecrets input, Consumer<String> reply) {
+        if (service != null && state != null && !closing && failure.isEmpty() && state.canEditCatalog())
+            service.profile(state.selection(), action, item, input, reply);
+        else reply.accept("请等待连接或登录操作完成后重试");
     }
 
-    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input, Consumer<ProviderDiscovery.Result> reply) {
-        if (service != null && !closing && failure.isEmpty()) service.discover(old, endpoint, input, reply);
+    void discoverBps(ProviderProfiles.Entry old, ProviderSecrets input, Consumer<ProviderDiscovery.Result> reply) {
+        if (service != null && !closing && failure.isEmpty()) service.discoverBps(old, input, reply);
         else reply.accept(new ProviderDiscovery.Result(java.util.List.of(), "请重新连接后重试"));
+    }
+
+    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input, boolean manifest, Consumer<ProviderDiscovery.Result> reply) {
+        if (service != null && !closing && failure.isEmpty()) service.discover(old, endpoint, input, manifest, reply);
+        else reply.accept(new ProviderDiscovery.Result(java.util.List.of(), "请重新连接后重试"));
+    }
+
+    void contextUsage() {
+        if (state != null && !closing && failure.isEmpty()) quotaDialog.open(state.account(), state.usage());
     }
 
     void quota() {
@@ -376,6 +413,10 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         }
         ui.toast("当前会话还未保存到历史记录");
         return true;
+    }
+
+    void selectChats(ChatSession.ThreadInfo item) {
+        if (state != null && !closing && failure.isEmpty()) screen.sidebar.select(item);
     }
 
     void fork(ChatSession.ThreadInfo item) {
@@ -481,20 +522,55 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         pick(project, false, false);
     }
 
+    void pickSource() {
+        if (closing || state == null || !pickerId.isEmpty()) return;
+        launchPicker(SOURCE, false, true);
+    }
+
     void pick(boolean project, boolean folder, boolean internal) {
         if (project ? !canNavigate() : !canAttach()) return;
+        launchPicker(project ? PROJECT : REFERENCES, folder, internal);
+    }
+
+    private void launchPicker(int request, boolean folder, boolean internal) {
+        boolean project = request == PROJECT;
         pickerId = UUID.randomUUID().toString();
         pickerThread = state.threadId();
         pickerSelection = state.selection();
         Intent intent = new Intent(this, internal ? NativePickerActivity.class : SystemPickerActivity.class)
                 .putExtra("id", pickerId).putExtra("nativeChat", true).putExtra("folder", folder)
                 .putExtra("mode", project ? "project" : "refs").putExtra("start", state.cwd()).putExtra("shared", true);
-        startActivityForResult(intent, project ? PROJECT : REFERENCES);
+        if (request == SOURCE) intent.putExtra("previewSource", true);
+        startActivityForResult(intent, request);
+    }
+
+    void pickAccountJson(Consumer<android.net.Uri> reply) {
+        if (jsonResult != null) return;
+        jsonResult = reply;
+        try {
+            var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                            new String[]{"application/json", "text/json", "text/plain", "application/octet-stream"})
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, ACCOUNT_JSON);
+        } catch (RuntimeException unavailable) {
+            jsonResult = null;
+            ui.toast("无法选择文件，可从剪贴板粘贴 JSON");
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if ((request != PROJECT && request != REFERENCES) || pickerId.isEmpty()) return;
+        if (request == ACCOUNT_JSON) {
+            var reply = jsonResult;
+            jsonResult = null;
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                if (reply != null) reply.accept(data.getData());
+                else ui.toast("页面已重建，请重新选择 JSON 文件");
+            }
+            return;
+        }
+        if ((request != PROJECT && request != REFERENCES && request != SOURCE) || pickerId.isEmpty()) return;
         if (data != null && !pickerId.equals(data.getStringExtra("id"))) return;
         pickerId = "";
         if (result != RESULT_OK || data == null) return;
@@ -516,7 +592,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
             var existing = state.projects().forRoot(directory);
             if (existing == null) projectName(null, directory, new java.io.File(directory).getName());
             else switchProject(existing, directory);
-        } else screen.addFiles(paths, pickedFolders);
+        } else if (request == SOURCE) openSource(paths.get(0), java.util.List.of());
+        else screen.addFiles(paths, pickedFolders);
         pickedFolders = null;
     }
 
@@ -577,9 +654,9 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
             if (service == null) exited();
             else service.exit();
         };
-        if ((state != null && state.anyWorking()) || !screen.draft().empty() || (service != null && !service.drafts.isEmpty()))
+        if ((state != null && state.anyWorking()) || !screen.draft().empty() || (service != null && (!service.drafts.isEmpty() || service.terminals.running())))
             ui.dialog(desktop ? "切换到桌面版？" : "安全退出？")
-                    .setMessage("将停止所有会话中的任务并放弃未发送的草稿。已保存的对话可以从历史记录继续。")
+                    .setMessage("将停止所有会话中的任务、关闭终端并放弃未发送的草稿。已保存的对话可以从历史记录继续。")
                     .setPositiveButton("继续", (d, i) -> finishSession.run()).setNegativeButton("取消", null).show();
         else finishSession.run();
     }

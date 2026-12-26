@@ -49,6 +49,7 @@ final class ThreadActions {
         popup.setOnDismissListener(menu -> { if (popup == menu) popup = null; });
         action(chat.pinned() ? "取消置顶" : "置顶", chat.pinned() ? R.drawable.ic_chat_unpin : R.drawable.ic_chat_pin,
                 false, () -> host.act(s -> s.pin(chat, !chat.pinned())));
+        action("多选", R.drawable.ic_chat_multiselect, false, () -> host.selectChats(chat));
         action("创建分支", R.drawable.ic_chat_fork, false, () -> host.fork(chat));
         action("重命名", R.drawable.ic_chat_rename, false, () -> { if (host.canEditChat(chat)) rename(chat); });
         action("复制标题", R.drawable.ic_chat_copy, false, () -> ui.copy(chat.title()));

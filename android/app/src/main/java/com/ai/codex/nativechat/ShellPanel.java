@@ -9,6 +9,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import com.ai.codex.R;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** An inline terminal with a fixed title and result. Only the output viewport scrolls. */
 final class ShellPanel extends LinearLayout {
@@ -17,6 +21,12 @@ final class ShellPanel extends LinearLayout {
     private final ScrollView vertical;
     private final HorizontalScrollView horizontal;
     private Timeline.Row row;
+    private static final ThreadPoolExecutor COLORS = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(), r -> new Thread(r, "shell-colors"));
+    private final Runnable highlight = this::highlight;
+    private FutureTask<Void> pending;
+    private boolean visible, colored;
+    private int revision;
 
     ShellPanel(ChatStyle ui, ChatTextActions actions) {
         super(ui.activity);
@@ -78,9 +88,58 @@ final class ShellPanel extends LinearLayout {
         addView(result, -1, -2);
     }
 
+    @Override public void onVisibilityAggregated(boolean shown) {
+        super.onVisibilityAggregated(shown);
+        visible = shown;
+        if (shown) schedule(); else cancel();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        visible = false;
+        cancel();
+        super.onDetachedFromWindow();
+    }
+
+    private void cancel() {
+        revision++;
+        removeCallbacks(highlight);
+        if (pending != null) {
+            pending.cancel(true);
+            COLORS.remove(pending);
+            pending = null;
+        }
+    }
+
+    private void schedule() {
+        if (!visible || row == null || colored || pending != null) return;
+        removeCallbacks(highlight);
+        // Let the expansion animation and bursts of streaming output settle.
+        postDelayed(highlight, row.streaming() ? 240 : 100);
+    }
+
+    private void highlight() {
+        if (!visible || !isShown() || !isAttachedToWindow() || row == null || colored || pending != null) return;
+        int ticket = revision;
+        Timeline.Row source = row;
+        pending = new FutureTask<>(() -> {
+            CharSequence styled = ShellSyntax.highlight(source, ui.dark, ui.danger);
+            if (!Thread.currentThread().isInterrupted()) ui.activity.getMainExecutor().execute(() -> {
+                if (ticket != revision) return;
+                pending = null;
+                if (!visible || !isAttachedToWindow() || !isShown() || source != row || output.hasSelection()) return;
+                output.setText(styled, TextView.BufferType.EDITABLE);
+                colored = true;
+            });
+            return null;
+        });
+        COLORS.execute(pending);
+    }
+
     void bind(Timeline.Row next) {
         if (next == row) return;
         boolean same = row != null && row.key().equals(next.key());
+        cancel();
+        if (!same || row.commandEnd() != next.commandEnd() || !row.text().equals(next.text())) colored = false;
         if (same && next.text().startsWith(row.text())) {
             if (next.text().length() > row.text().length())
                 output.append(next.text(), row.text().length(), next.text().length());
@@ -93,6 +152,7 @@ final class ShellPanel extends LinearLayout {
             horizontal.scrollTo(0, 0);
         }
         row = next;
+        schedule();
         boolean failed = CommandSummary.failed(next);
         String code = CommandSummary.exit(next);
         result.setText(next.streaming() ? "执行中…" : next.title().contains("已拒绝") ? "已拒绝"

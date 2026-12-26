@@ -32,6 +32,18 @@ REQUIRED = (
     "android/app/src/main/res/xml/codex_shortcuts.xml",
     "android/app/src/main/res/drawable/ic_chat_native.xml",
     "android/app/src/main/res/drawable/ic_chat_sidebar.xml",
+    "android/app/src/main/res/drawable/ic_chat_agents.xml",
+    "android/app/src/main/res/drawable/ic_source_file.xml",
+    "android/app/src/main/assets/licenses/sora-editor-0.24.4.txt",
+    "android/app/src/main/res/drawable/ic_workbench_expand.xml",
+    "android/app/src/main/res/drawable/ic_workbench_restore.xml",
+    "android/app/src/main/res/xml/workbench_network.xml",
+    "android/app/src/main/assets/workbench/terminal.html",
+    "android/app/src/main/assets/workbench/xterm.css",
+    "android/app/src/main/assets/workbench/xterm.js",
+    "android/app/src/main/assets/workbench/addon-fit.js",
+    "android/app/src/main/assets/workbench/LICENSE-xterm-xterm-5.5.0",
+    "android/app/src/main/assets/workbench/LICENSE-xterm-addon-fit-0.10.0",
     "android/app/src/main/res/drawable/ic_chat_shield.xml",
     "android/app/src/main/res/drawable/ic_chat_settings.xml",
     "android/app/src/main/java/com/ai/codex/picker/SystemPickerActivity.java",
@@ -81,14 +93,17 @@ def main():
     for relative in REQUIRED:
         require(relative)
     for name in ("AppServer", "Protocol", "Timeline", "ChatSession", "UserRequest", "NativeEngine",
-                 "ChatSidebar", "SidebarRows", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
+                 "Workbench", "TerminalPanel", "TerminalSessions", "BrowserPanel", "FilePanel", "ProjectBrowser", "ViewerSource", "ViewerSyntax",
+                 "ChatSidebar", "AgentPanel", "AgentThreads", "SidebarRows", "SidebarSelection", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
                  "NetworkNotice", "ChatImage", "ChatImageStrip", "ViewedImages", "CommandSummary",
-                 "ShellPanel", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
+                 "ShellPanel", "ShellSyntax", "CommandFiles", "CommandTracker", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
                  "ThreadHistory", "ThreadActions", "ChatWorkspace", "ChatFiles", "ChatFileCards",
+                 "BpsGrant", "BpsEditor", "BpsClient", "BpsRequest", "BpsStream", "BpsBridge", "BpsTools",
                  "ProviderProfiles", "ProviderStore", "ProviderRuntime", "ProviderEditor", "ProviderSecrets",
-                 "ProviderScreen", "ProviderPage", "ProviderDiscovery", "ProviderModelPicker", "ProviderModelForm",
-                 "ModelSelectionStore"):
+                 "ProviderScreen", "ProviderPage", "ProviderHttp", "ProviderImport", "ProviderJson", "Sub2Usage", "ProviderDiscovery", "ProviderModelPicker", "ProviderModelForm",
+                 "TokenUsage", "UsageHistory", "UsageStore", "UsageChart", "UsagePage", "ContextRing",
+                 "PluginCatalog", "PluginPage", "SettingsTabs", "MeterBar", "ModelSelectionStore"):
         require(f"android/app/src/main/java/com/ai/codex/nativechat/{name}.java")
     require("android/app/src/main/java/com/ai/codex/CodexChatFileProvider.java")
 

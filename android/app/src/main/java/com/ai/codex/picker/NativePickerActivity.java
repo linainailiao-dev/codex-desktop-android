@@ -21,7 +21,7 @@ public final class NativePickerActivity extends Activity {
     private final LinkedHashSet<String> chosen=new LinkedHashSet<>();
     private List<PickerTree.Row> visible=Collections.emptyList();
     private List<PickerBookmarks.Place> places=Collections.emptyList();
-    private boolean project,bookPage;private int generation;
+    private boolean project,bookPage,previewSource;private int generation;
     private String requestId;private File focus;private PickPaths paths;private PickerBookmarks books;
     private PickerStyle ui;private FrameLayout deck;private LinearLayout browser;private ListView treeList,bookList;
     private TreeAdapter rows;private BookAdapter pins;private TextView location,status;
@@ -36,7 +36,7 @@ public final class NativePickerActivity extends Activity {
         try{
             requestId=getIntent().getStringExtra("id");String mode=getIntent().getStringExtra("mode");
             if(!PickerWire.validId(requestId)||!("project".equals(mode)||"refs".equals(mode)))throw new IOException("选择请求已过期");
-            project="project".equals(mode);paths=PickerStorage.paths(this,getIntent().getBooleanExtra("shared",false));
+            project="project".equals(mode);previewSource=!project&&getIntent().getBooleanExtra("previewSource",false);paths=PickerStorage.paths(this,getIntent().getBooleanExtra("shared",false));
             books=new PickerBookmarks(paths,PickerStorage.prefs(this));ui=new PickerStyle(this);
             thumbs=new PickerThumbnails(ui,paths);orders=new PickerOrder.Store(getSharedPreferences("picker-sort",MODE_PRIVATE));
             sortDialog=new PickerSortDialog(this,ui,orders,this::pretty,this::render);
@@ -64,8 +64,8 @@ public final class NativePickerActivity extends Activity {
         browser=ui.column();deck.addView(browser,-1,-1);
         LinearLayout head=ui.row();ui.pad(head,14,4,4,4);browser.addView(head);
         handle=ui.column();handle.setGravity(Gravity.CENTER_VERTICAL);handle.setMinimumHeight(dp(48));head.addView(handle,ui.flex());
-        TextView title=ui.text(project?"选择项目目录":"引用文件和文件夹",19,ui.ink,true);ui.oneLine(title);handle.addView(title);
-        TextView hint=ui.text(project?"箭头展开，点名称选中目录":"点媒体预览，勾选以引用",12,ui.muted,false);ui.oneLine(hint);handle.addView(hint);
+        TextView title=ui.text(project?"选择项目目录":previewSource?"打开文件":"引用文件和文件夹",19,ui.ink,true);ui.oneLine(title);handle.addView(title);
+        TextView hint=ui.text(project?"箭头展开，点名称选中目录":previewSource?"点文件只读查看":"点媒体预览，勾选以引用",12,ui.muted,false);ui.oneLine(hint);handle.addView(hint);
         filterBar=ui.row();filterBar.setVisibility(View.GONE);head.addView(filterBar,ui.flex());
         filterInput=new EditText(this);filterInput.setSingleLine();filterInput.setTextSize(16);filterInput.setTextColor(ui.ink);
         filterInput.setHintTextColor(ui.muted);filterInput.setHint("过滤名称");filterInput.setContentDescription("过滤名称");
@@ -137,7 +137,8 @@ public final class NativePickerActivity extends Activity {
         star.setImageDrawable(ui.glyph(saved?PickerStyle.Icon.PINNED:PickerStyle.Icon.PIN,ui.accent,21));
         star.setContentDescription(books.isDefault(focus)?"内置书签":saved?"移除当前目录书签":"收藏当前目录");
         star.setEnabled(!books.isDefault(focus));
-        status.setText(project?display(focus):chosen.isEmpty()?"尚未选择":"查看已选 · "+chosen.size());
+        ok.setVisibility(previewSource?View.GONE:View.VISIBLE);
+        status.setText(project||previewSource?display(focus):chosen.isEmpty()?"尚未选择":"查看已选 · "+chosen.size());
         status.setClickable(!project&&!chosen.isEmpty());status.setFocusable(!project&&!chosen.isEmpty());
         ok.setText(project?"使用此文件夹":"引用（"+chosen.size()+"）");
         ok.setEnabled(project?focus.canWrite():!chosen.isEmpty());ok.setAlpha(ok.isEnabled()?1:.45f);
@@ -172,6 +173,7 @@ public final class NativePickerActivity extends Activity {
         tree.toggle(f);if(!project)focus=f;render();
     }
     private void choose(File f){
+        if(previewSource){chosen.clear();chosen.add(f.getPath());confirm();return;}
         if(!chosen.remove(f.getPath())){if(chosen.size()>=PickPaths.LIMIT){notice("一次最多引用 "+PickPaths.LIMIT+" 项");return;}chosen.add(f.getPath());}
         render();
     }
@@ -271,6 +273,7 @@ public final class NativePickerActivity extends Activity {
             meta.setText(details);meta.setVisibility(details.isEmpty()?View.GONE:View.VISIBLE);arrow.setVisibility(dir?View.VISIBLE:View.INVISIBLE);
             boolean open=tree.expanded.contains(f);arrow.setImageDrawable(ui.glyph(open?PickerStyle.Icon.DOWN:PickerStyle.Icon.NEXT,ui.muted,14));
             arrow.setContentDescription((open?"收起 ":"展开 ")+title);arrow.setOnClickListener(v->branch(f));
+            tick.setVisibility(previewSource?View.GONE:View.VISIBLE);
             tick.setChecked(active);tick.setContentDescription("选择"+(dir?"文件夹 ":"文件 ")+title);
             tick.setOnClickListener(v->{if(project){focus=f;render();}else choose(f);});
             setOnClickListener(v->{if(dir){if(project){focus=f;render();}else branch(f);}

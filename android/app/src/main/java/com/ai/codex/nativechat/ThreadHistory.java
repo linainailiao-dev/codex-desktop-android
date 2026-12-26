@@ -91,19 +91,25 @@ final class ThreadHistory {
     }
 
     void pin(String id, boolean enabled) {
-        if (!index.containsKey(id) || pins.contains(id) == enabled) return;
+        if (pinMany(List.of(id), enabled) < 0) warn.accept("无法保存置顶顺序，请重试。");
+    }
+
+    // Publish once, after the entire new order is persisted. Existing pins keep their relative order.
+    int pinMany(List<String> ids, boolean enabled) {
+        var affected = new LinkedHashSet<String>();
+        for (String id : ids)
+            if (index.containsKey(id) && pins.contains(id) != enabled) affected.add(id);
+        if (affected.isEmpty()) return 0;
         var next = new LinkedHashSet<String>();
-        if (enabled) next.add(id);
+        if (enabled) next.addAll(affected);
         next.addAll(pins);
-        if (!enabled) next.remove(id);
-        if (!store.savePinnedThreads(List.copyOf(next))) {
-            warn.accept("无法保存置顶顺序，请重试。");
-            return;
-        }
+        if (!enabled) next.removeAll(affected);
+        if (!store.savePinnedThreads(List.copyOf(next))) return -1;
         pins.clear();
         pins.addAll(next);
-        if (loading) changes.put(id, index.get(id));
+        if (loading) for (String id : affected) changes.put(id, index.get(id));
         publish();
+        return affected.size();
     }
 
     void put(ThreadInfo entry) {

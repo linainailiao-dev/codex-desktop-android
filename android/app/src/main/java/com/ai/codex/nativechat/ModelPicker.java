@@ -27,7 +27,9 @@ final class ModelPicker extends FrameLayout {
     private final ImageView bolt;
     private final ImageButton speed, reset;
     private final ScrollView card;
-    private final LinearLayout controls;
+    private final LinearLayout controls, captions;
+    private int availableWidth;
+    private boolean compactLabels;
     private final EffortSlider slider;
     private final Rect anchor = new Rect();
     private final Runnable restoreName = this::showName;
@@ -58,16 +60,21 @@ final class ModelPicker extends FrameLayout {
         bolt.setColorFilter(ui.ink);
         bolt.setVisibility(GONE);
         button.addView(bolt, ui.dp(16), ui.dp(16));
+        captions = ui.row();
+        captions.setGravity(Gravity.CENTER);
+        captions.setBaselineAligned(false);
+        button.addView(captions, new LinearLayout.LayoutParams(-2, -2, 1));
         modelLabel = ui.label("默认模型", 14, ui.ink, true);
         ui.single(modelLabel);
         modelLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         ui.pad(modelLabel, 2, 0, 0, 0);
-        button.addView(modelLabel, new LinearLayout.LayoutParams(-2, -2, 1));
+        captions.addView(modelLabel, new LinearLayout.LayoutParams(-2, -2, 1));
         effortLabel = ui.label("", 13, ui.muted, true);
         ui.single(effortLabel);
         effortLabel.setMaxWidth(ui.dp(61));
         ui.pad(effortLabel, 4, 0, 0, 0);
-        button.addView(effortLabel, -2, -2);
+        effortLabel.setVisibility(GONE);
+        captions.addView(effortLabel, -2, -2);
         button.setContentDescription("模型、思考强度和 FAST");
 
         card = new ScrollView(host);
@@ -131,10 +138,33 @@ final class ModelPicker extends FrameLayout {
     }
 
     void fit(int width) {
-        boolean narrow = width < ui.dp(334);
-        modelLabel.setTextSize(narrow ? 12 : 14);
-        effortLabel.setTextSize(narrow ? 12 : 13);
-        ui.pad(button, narrow ? 3 : 8, 2, narrow ? 4 : 9, 2);
+        compactLabels = width < ui.dp(334);
+        ui.pad(button, compactLabels ? 3 : 7, 2, compactLabels ? 4 : 7, 2);
+        arrange();
+    }
+
+    void available(int width) {
+        if (availableWidth == width) return;
+        availableWidth = width;
+        arrange();
+    }
+
+    private void arrange() {
+        boolean effort = effortLabel.length() > 0;
+        effortLabel.setVisibility(effort ? VISIBLE : GONE);
+        modelLabel.setTextSize(compactLabels ? 13 : 14);
+        effortLabel.setTextSize(compactLabels ? 12 : 13);
+        int room = availableWidth - button.getPaddingLeft() - button.getPaddingRight()
+                - (bolt.getVisibility() == VISIBLE ? ui.dp(16) : 0);
+        float needed = modelLabel.getPaint().measureText(modelLabel.getText().toString())
+                + effortLabel.getPaint().measureText(effortLabel.getText().toString()) + ui.dp(8);
+        boolean wrap = effort && availableWidth > 0 && needed > room;
+        captions.setOrientation(wrap ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        modelLabel.setLayoutParams(new LinearLayout.LayoutParams(-2, -2, wrap ? 0 : 1));
+        if (wrap) effortLabel.setTextSize(11);
+        ui.pad(effortLabel, wrap ? 0 : 5, 0, 0, 0);
+        modelLabel.setIncludeFontPadding(!wrap);
+        effortLabel.setIncludeFontPadding(!wrap);
     }
 
     private static String display(ChatSession.Model model) {
@@ -187,6 +217,7 @@ final class ModelPicker extends FrameLayout {
         modelLabel.setText(name);
         effortLabel.setText(value.isBlank() && next.model().isBlank() ? "" : label);
         effortLabel.setTextColor(EffortSlider.color(ui, value));
+        arrange();
         button.setContentDescription("选择模型、思考强度和 FAST，" + name + "，" + label + "，FAST "
                 + (next.fast() ? "开" : "关") + (next.working() ? "，可更新当前任务后续请求" : ""));
         if (getVisibility() != VISIBLE) return;
@@ -262,8 +293,8 @@ final class ModelPicker extends FrameLayout {
         speed.setColorFilter(state.fast() ? accent : ui.muted);
         speed.setSelected(state.fast());
         speed.setAlpha(canSpeed ? 1f : .48f);
-        String description = state.fast() ? "关闭 FAST 加速"
-                : canSpeed ? "开启 FAST 加速，可能增加用量" : "当前模型未提供 FAST 加速";
+        String description = state.fast() ? "关闭 FAST 加速，当前会话和同渠道新对话会记住选择"
+                : canSpeed ? "开启 FAST 加速，同渠道新对话会沿用，可能增加用量" : "当前模型未提供 FAST 加速";
         speed.setContentDescription(description);
         speed.setTooltipText(description);
         ui.enable(reset, current != null || state.fast());
@@ -339,7 +370,7 @@ final class ModelPicker extends FrameLayout {
         apply(session -> {
             if (selected != null) session.selectModel(selected, selected.defaultLevel());
             var active = session.state();
-            if (active.fast()) session.selectFast(active.threadId(), active.cwd(), active.model(), null, false);
+            session.selectFast(active.threadId(), active.cwd(), active.model(), null, false);
         });
         note("已恢复默认强度和标准速度");
     }
@@ -419,7 +450,9 @@ final class ModelPicker extends FrameLayout {
         row.setOnClickListener(v -> {
             if (state == null || !state.models().contains(model)) return;
             if (!selected || recommended) {
-                String option = recommended ? model.defaultLevel() : model.level(level(state));
+                String preferred = state.profiles().active().spec(model.id()).preferredEffort();
+                String option = model.efforts().contains(preferred) ? preferred
+                        : recommended ? model.defaultLevel() : model.level(level(state));
                 apply(session -> session.selectModel(model, option));
             }
             showControls();

@@ -32,7 +32,7 @@ final class ProviderEditor {
     private final ChatStyle ui;
     private final Entry old;
     private final String id;
-    private final boolean api;
+    private final boolean api, appendOnly;
     private final LinkedHashSet<String> ids = new LinkedHashSet<>();
     private final LinkedHashMap<String, Spec> specs = new LinkedHashMap<>();
     private final EditText label;
@@ -42,26 +42,43 @@ final class ProviderEditor {
     private LinearLayout modelRows, headerToggle, headerPanel, manualPanel;
     private android.widget.CheckBox removeHeaders;
     private Dialog picker;
-    private boolean fetching, closed;
+    private boolean fetching, closed, sub2api;
+    private TextView endpointHint, codexCatalog, localCatalog, bpsHint, accountHint;
+    private ProviderJson.Login login;
+    private BpsEditor direct;
+    private android.widget.CheckBox bps;
     private int request;
 
-    ProviderEditor(ProviderPage page, ProviderScreen owner, Entry old, boolean api, boolean official) {
+    ProviderEditor(ProviderPage page, ProviderScreen owner, Entry old, boolean api, boolean official,
+                   boolean sub2api, boolean appendOnly) {
+        this.appendOnly = appendOnly;
         this.page = page;
         this.owner = owner;
         this.ui = page.ui;
         this.old = old;
         this.id = old == null ? UUID.randomUUID().toString() : old.id();
         this.api = api;
+        this.sub2api = sub2api;
         if (old != null) {
             ids.addAll(old.modelIds());
             specs.putAll(old.specs());
         }
 
+        if (appendOnly) {
+            label = null;
+            page.start("添加模型");
+            page.note(old.label() + " · 已有 " + ids.size() + " 个模型。添加后不会切换模型或中断任务。", false);
+            models();
+            codexCatalog.setVisibility(sub2api ? View.VISIBLE : View.GONE);
+            localCatalog.setVisibility(codexCatalog.getVisibility());
+            page.primary("保存设置", this::save);
+            return;
+        }
         if (old != null) page.start(api ? "编辑渠道" : "编辑账号");
         else if (!api) page.start("添加 ChatGPT 账号");
-        else page.start(official ? "添加 OpenAI API Key" : "添加渠道");
+        else page.start(sub2api ? "添加 Sub2API" : official ? "添加 OpenAI API Key" : "添加渠道");
         label = page.field(page.content, api ? "渠道名称" : "账号名称", api ? "为这个渠道取名" : "例如，工作账号",
-                old != null ? old.label() : official && api ? "OpenAI API" : "", TEXT);
+                old != null ? old.label() : sub2api ? suggestedName("Sub2API") : official && api ? "OpenAI API" : "", TEXT);
         if (api) {
             connection(official);
             customHeaders();
@@ -77,26 +94,73 @@ final class ProviderEditor {
             });
             updateHints();
         } else if (old == null) {
-            page.note("保存后，在账号详情页使用浏览器或设备码登录 ChatGPT。其他账号会保持登录。", false);
+            accountHint = page.note(page.content, "保存后，在账号详情页使用浏览器或设备码登录 ChatGPT。其他账号会保持登录。", false);
         }
+        if (!api && old != null) direct = new BpsEditor(page, owner, old, null, false, this::save);
         page.primary("保存", this::save);
+    }
+
+    void applyImport(ProviderJson.Account account, boolean official) {
+        if (closed || old != null) return;
+        String fallback = !api ? "ChatGPT" : sub2api ? "Sub2API" : official ? "OpenAI API" : "API 渠道";
+        label.setText(suggestedName(account.label().isBlank() ? fallback : account.label()));
+        if (!api) {
+            login = account.login();
+            accountHint.setText(login.excelOnly() ? "已识别 Excel 授权。仅保存直连所需的访问凭据，不会替换 Codex 登录。"
+                    : login.temporary()
+                    ? "已识别临时登录。过期后需重新登录。保存后请点「使用此账号」，不会覆盖其他账号。"
+                    : "已识别 Codex 登录信息。将保存到独立账号，原有账号保持不变。添加后点「使用此账号」切换。");
+            direct = new BpsEditor(page, owner, null, login, account.bps(), this::save);
+            page.primary("添加账号", this::save);
+            return;
+        }
+        if (!account.endpoint().isBlank()) url.setText(account.endpoint());
+        token.setText(account.key());
+        if (sub2api) bps.setChecked(account.bps());
+        addModels(account.models());
+        keyHint.setVisibility(View.VISIBLE);
+        keyHint.setText("已从 JSON 填入密钥。请先确认站点地址，再获取模型或保存。");
+        if (account.models().size() > ids.size()) ui.toast("已合并重复 ID，每个渠道最多保留 100 个模型");
     }
 
     void close() {
         closed = true;
+        login = null;
+        if (direct != null) direct.close();
+        direct = null;
         request++;
         if (picker != null) picker.dismiss();
         picker = null;
-        if (api) {
+        if (api && !appendOnly) {
             token.getText().clear();
             headers.getText().clear();
+        }
+    }
+
+    private String suggestedName(String base) {
+        var labels = new java.util.HashSet<String>();
+        for (var entry : owner.state().profiles().entries()) labels.add(entry.label().toLowerCase(java.util.Locale.ROOT));
+        for (int i = 1; ; i++) {
+            String suffix = i == 1 ? "" : " " + i;
+            String value = base.substring(0, Math.min(base.length(), 60 - suffix.length())) + suffix;
+            if (!labels.contains(value.toLowerCase(java.util.Locale.ROOT))) return value;
         }
     }
 
     private void connection(boolean official) {
         url = page.field(page.content, "Base URL", "https://example.com/v1",
                 old != null ? old.endpoint() : official ? OPENAI_URL : "", TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        page.note("使用 Responses 协议。请填写基础地址，不含末尾的 /responses。", false);
+        endpointHint = page.note(page.content, "", false);
+        if (old != null && (!official || sub2api)) {
+            var gateway = page.check(page.content, "使用 Sub2API 网关", sub2api);
+            gateway.setOnCheckedChangeListener((v, checked) -> {
+                sub2api = checked;
+                invalidateRequest();
+                updateHints();
+            });
+        }
+        bps = page.check(page.content, "BPS 兼容模式", old != null && old.bps());
+        bpsHint = page.note(page.content, "站点需先为账号和模型开启 Excel / BPS。启用后使用 HTTP 流式请求，关闭内置联网搜索和图片生成，保留本地工具。", false);
         page.fieldHeader("API Key", "粘贴", this::pasteKey);
         token = page.input("API Key", "输入密钥", "", TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         var box = new FrameLayout(page.host);
@@ -132,6 +196,10 @@ final class ProviderEditor {
             var clip = page.host.getSystemService(ClipboardManager.class).getPrimaryClip();
             CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
             String value = text == null ? "" : text.toString().strip();
+            if (value.startsWith("{") || value.startsWith("[")) {
+                ui.toast("请从「模型与供应商」选择「从 JSON 添加账号」");
+                return;
+            }
             if (!validKey(value)) { ui.toast("剪贴板中没有完整的 API Key"); return; }
             reveal(false);
             token.setText(value);
@@ -173,9 +241,14 @@ final class ProviderEditor {
         headerToggle.setStateDescription(open ? "已展开" : "已折叠");
     }
 
+    private String resolvedUrl() {
+        String address = url.getText().toString();
+        return sub2api ? sub2Endpoint(address) : endpoint(address);
+    }
+
     private boolean sameEndpoint() {
         if (old == null) return false;
-        try { return old.endpoint().equals(endpoint(url.getText().toString())); }
+        try { return old.endpoint().equals(resolvedUrl()); }
         catch (IllegalArgumentException invalid) { return false; }
     }
 
@@ -186,6 +259,20 @@ final class ProviderEditor {
     private void updateHints() {
         if (closed) return;
         boolean same = sameEndpoint();
+        url.setHint(sub2api ? "https://你的站点域名" : "https://example.com/v1");
+        String hint = "使用 Responses 协议。请填写基础地址，不含末尾的 /responses。";
+        if (sub2api) {
+            hint = "填写 Sub2API 站点地址或 /v1 基础地址，使用站点签发的 API Key。";
+            if (url.length() > 0) {
+                try { hint = "接口地址  " + resolvedUrl(); }
+                catch (IllegalArgumentException invalid) { /* Show the field error on submission. */ }
+            }
+        }
+        endpointHint.setText(hint);
+        codexCatalog.setVisibility(sub2api ? View.VISIBLE : View.GONE);
+        localCatalog.setVisibility(codexCatalog.getVisibility());
+        bps.setVisibility(sub2api ? View.VISIBLE : View.GONE);
+        bpsHint.setVisibility(bps.getVisibility());
         token.setHint(same ? "••••••••" : "输入密钥");
         keyHint.setVisibility(old == null ? View.GONE : View.VISIBLE);
         keyHint.setText(same ? "密钥已保存，留空则不修改。" : "更改地址后请重新输入密钥，原请求头不会沿用。");
@@ -198,12 +285,22 @@ final class ProviderEditor {
 
     private void models() {
         modelCount = page.section("");
-        fetch = page.action("获取模型", ui.accent, this::discover);
+        fetch = page.action("获取模型", ui.accent, () -> discover(false));
         fetch.setFilterTouchesWhenObscured(true);
+        codexCatalog = page.action("获取 Codex 模型目录", ui.accent, () -> discover(true));
+        codexCatalog.setFilterTouchesWhenObscured(true);
+        localCatalog = page.action("导入模型目录 JSON", ui.accent, () -> {
+            if (closed || fetching) return;
+            int revision = ++request;
+            owner.imports.models(result -> {
+                if (!closed && request == revision) present(result);
+            });
+        });
+        localCatalog.setFilterTouchesWhenObscured(true);
         feedback = page.note(page.content, "", true);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setVisibility(View.GONE);
-        page.action("手动添加", ui.accent, () -> {
+        var manualAction = page.action("手动添加", ui.accent, () -> {
             manualPanel.setVisibility(View.VISIBLE);
             manual.requestFocus();
             manual.post(() -> {
@@ -212,6 +309,10 @@ final class ProviderEditor {
                 if (ime != null) ime.show(WindowInsets.Type.ime());
             });
         });
+        if (appendOnly && old.direct()) {
+            manualAction.setVisibility(View.GONE);
+            fetch.setText("获取 BPS 授权模型");
+        }
         manualPanel = ui.column();
         manual = page.field(manualPanel, "模型 ID", "每行一个，或用逗号分隔", "", MULTILINE);
         manual.setMinLines(2);
@@ -225,23 +326,24 @@ final class ProviderEditor {
         page.content.addView(manualPanel, -1, -2);
         modelRows = ui.column();
         page.content.addView(modelRows, -1, -2);
-        for (var id : ids) appendRow(id);
+        if (!appendOnly) for (var id : ids) appendRow(id);
         updateCount();
     }
 
     private void appendRow(String modelId) {
-        Spec spec = specs.getOrDefault(modelId, Spec.DEFAULT);
+        String key = appendOnly ? old.specKey(modelId) : modelId;
+        Spec spec = specs.getOrDefault(key, Spec.DEFAULT);
         boolean alias = !spec.name().isEmpty() && !spec.name().equals(modelId);
         var details = new java.util.ArrayList<String>();
         if (alias) details.add(modelId);
-        if (spec.context() > 0) details.add("上下文 " + spec.context());
+        if (spec.context() > 0) details.add("上下文 " + ProviderModelForm.tokens(spec.context()));
         if (spec.reasoning()) details.add("思考");
         var row = page.row(modelRows, alias ? spec.name() : modelId,
                 String.join(" · ", details), "", null);
         ui.pad(row, 16, 8, 6, 8);
         var remove = ui.icon(R.drawable.ic_chat_close, "移除模型 " + modelId, () -> {
             ids.remove(modelId);
-            specs.remove(modelId);
+            specs.remove(key);
             modelRows.removeView(row);
             updateCount();
         });
@@ -250,7 +352,7 @@ final class ProviderEditor {
     }
 
     private void updateCount() {
-        modelCount.setText("模型 · " + ids.size());
+        modelCount.setText(appendOnly ? "待添加 · " + (ids.size() - old.modelIds().size()) : "模型 · " + ids.size());
         feedback.setVisibility(View.GONE);
     }
 
@@ -281,8 +383,10 @@ final class ProviderEditor {
         if (closed) return;
         for (var item : selected) {
             if (ids.size() == 100 || !ids.add(item.id())) continue;
-            if (!item.name().equals(item.id()) && item.name().length() <= 100)
-                specs.put(item.id(), new Spec(item.name(), 0, false));
+            String display = item.name().equals(item.id()) || item.name().length() > 100 ? "" : item.name();
+            var spec = sub2api || appendOnly && old.direct() ? new Spec(display, item.context(), item.reasoning(), item.efforts(), item.defaultEffort())
+                    : new Spec(display, 0, false);
+            if (!spec.equals(Spec.DEFAULT)) specs.put(appendOnly ? old.specKey(item.id()) : item.id(), spec);
             appendRow(item.id());
         }
         updateCount();
@@ -319,17 +423,19 @@ final class ProviderEditor {
 
     private void fetching(boolean busy) {
         fetching = busy;
-        fetch.setText(busy ? "正在获取模型…" : "获取模型");
+        fetch.setText(busy ? "正在获取模型…" : appendOnly && old.direct() ? "获取 BPS 授权模型" : "获取模型");
         ui.enable(fetch, !busy);
+        ui.enable(codexCatalog, !busy);
+        ui.enable(localCatalog, !busy);
         updateSave();
     }
 
     void updateSave() {
-        page.enableSave(!fetching && owner.state().canSwitchProvider());
+        page.enableSave(!fetching && (direct == null || !direct.busy()) && owner.state().canEditCatalog());
     }
 
     private String validatedUrl() {
-        try { return endpoint(url.getText().toString()); }
+        try { return resolvedUrl(); }
         catch (IllegalArgumentException bad) { error(url, bad.getMessage()); return null; }
     }
 
@@ -351,33 +457,46 @@ final class ProviderEditor {
         }
     }
 
-    private void discover() {
+    private void discover(boolean manifest) {
         if (closed || fetching) return;
         if (ids.size() == 100) { ui.toast("请先移除一些模型，最多保留 100 个"); return; }
-        var target = validatedUrl();
+        var target = appendOnly ? old.endpoint() : validatedUrl();
         if (target == null) return;
-        var input = secrets();
+        var input = appendOnly ? ProviderSecrets.KEEP : secrets();
         if (input == null) return;
         hideKeyboard();
         feedback.setVisibility(View.GONE);
         int revision = ++request;
         fetching(true);
-        page.host.discover(old, target, input, result -> {
+        java.util.function.Consumer<ProviderDiscovery.Result> done = result -> {
             if (closed || revision != request) return;
             fetching(false);
-            if (!result.error().isEmpty() || result.items().isEmpty()) {
-                feedback.setText(result.error().isEmpty() ? "没有可用模型，请手动添加" : result.error());
-                feedback.setVisibility(View.VISIBLE);
-                return;
-            }
-            if (page.host.isDestroyed() || page.host.isFinishing()) return;
-            picker = ProviderModelPicker.show(page.host, ui, result.items(), ids, this::addModels);
-            picker.setOnDismissListener(d -> { if (picker == d) picker = null; });
-        });
+            present(result);
+        };
+        if (appendOnly && old.direct()) page.host.discoverBps(old, input, done);
+        else page.host.discover(old, target, input, manifest, done);
+    }
+
+    private void present(ProviderDiscovery.Result result) {
+        if (!result.error().isEmpty() || result.items().isEmpty()) {
+            feedback.setText(result.error().isEmpty() ? "没有可用模型，请手动添加" : result.error());
+            feedback.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (page.host.isDestroyed() || page.host.isFinishing()) return;
+        picker = ProviderModelPicker.show(page.host, ui, result.items(), ids, this::addModels);
+        picker.setOnDismissListener(d -> { if (picker == d) picker = null; });
     }
 
     private void save() {
         if (closed || fetching) return;
+        if (appendOnly) {
+            if (manualPanel.getVisibility() == View.VISIBLE && manual.length() > 0 && !addManual()) return;
+            if (ids.size() == old.modelIds().size()) { ui.toast("请先选择或输入要添加的模型"); return; }
+            hideKeyboard();
+            owner.appendModels(old, old.withCatalog(List.copyOf(ids), specs));
+            return;
+        }
         String name;
         try { name = ProviderProfiles.name(label.getText().toString()); }
         catch (IllegalArgumentException bad) { error(label, bad.getMessage()); return; }
@@ -387,8 +506,13 @@ final class ProviderEditor {
                 return;
             }
         }
+        if (direct != null) {
+            direct.save(id, name);
+            return;
+        }
         if (!api) {
-            owner.save(checked(id, name, "", ""), ProviderSecrets.KEEP);
+            owner.save(checked(id, name, "", "", old == null ? Map.of() : old.specs(), false),
+                    login == null ? ProviderSecrets.KEEP : new ProviderSecrets("", null, login));
             return;
         }
         String target = validatedUrl();
@@ -407,7 +531,8 @@ final class ProviderEditor {
         }
         boolean hasHeaders = input.headers() == null ? sameEndpoint() && old.hasHeaders() : !input.headers().isEmpty();
         try {
-            var entry = checked(id, name, target, String.join("\n", ids), specs, hasHeaders);
+            var entry = checked(id, name, target, String.join("\n", ids), specs, hasHeaders,
+                    !sub2api ? Gateway.NONE : bps.isChecked() ? Gateway.SUB2API_BPS : Gateway.SUB2API);
             hideKeyboard();
             owner.save(entry, input);
         } catch (IllegalArgumentException bad) { ui.toast(bad.getMessage()); }

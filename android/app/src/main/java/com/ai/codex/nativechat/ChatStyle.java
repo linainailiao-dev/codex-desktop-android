@@ -108,6 +108,40 @@ final class ChatStyle {
         return button;
     }
 
+    android.widget.ImageView glyph(int drawable, int color) {
+        var image = new android.widget.ImageView(activity);
+        image.setImageResource(drawable);
+        image.setColorFilter(color);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
+    }
+
+    TextView numeric(String text, int size, int color) {
+        var label = label(text, size, color, true);
+        label.setFontFeatureSettings("tnum");
+        label.setIncludeFontPadding(false);
+        return label;
+    }
+
+    void divider(LinearLayout parent, int inset) {
+        var line = new View(activity);
+        line.setBackgroundColor(this.line);
+        var p = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1) / 2));
+        p.setMarginStart(dp(inset));
+        p.setMarginEnd(dp(inset));
+        parent.addView(line, p);
+    }
+
+    LinearLayout card(LinearLayout parent, int padding) {
+        var card = column();
+        card.setBackground(shape(surface, 18, 0));
+        pad(card, padding, padding, padding, padding);
+        var p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(5);
+        parent.addView(card, p);
+        return card;
+    }
+
     void adorn(TextView button, int drawable, boolean start) {
         var image = activity.getDrawable(drawable).mutate();
         image.setBounds(0, 0, dp(18), dp(18));

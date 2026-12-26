@@ -11,3 +11,5 @@ runtime/termux/packages.lock.json -text whitespace=blank-at-eol,blank-at-eof,spa
 # Keep both copies of the packaged Twig palette byte-identical to the tested APK.
 android/app/src/main/assets/upstream/twig-folders/source/colors.xml -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 android/app/src/main/res/values/twig_folder_colors.xml -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Preserve the upstream LGPL text and its original line endings in the APK.
+android/app/src/main/assets/licenses/sora-editor-0.24.4.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

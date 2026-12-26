@@ -10,9 +10,25 @@ import org.json.JSONObject;
 
 /** Live items and paged history have the same identity and presentation. */
 final class Timeline {
-    enum Kind { USER, ASSISTANT, PLAN, TOOL, NOTICE, IMAGES }
+    enum Kind { USER, ASSISTANT, PLAN, TOOL, WEB, SUBTASK, NOTICE, IMAGES }
     record Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
-               ChatFiles files) {
+               ChatFiles files, List<String> agentIds, List<Site> sites, int commandEnd) {
+        Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
+            ChatFiles files, List<String> agentIds, List<Site> sites) {
+            this(key, kind, title, text, streaming, images, files, agentIds, sites, 0);
+        }
+        Row withText(String value, boolean live) {
+            return new Row(key, kind, title, value, live, images, files, agentIds, sites, commandEnd);
+        }
+        Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
+            ChatFiles files, List<String> agentIds) {
+            this(key, kind, title, text, streaming, images, files, agentIds, List.of());
+        }
+        Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
+            ChatFiles files) {
+            this(key, kind, title, text, streaming, images, files, List.of());
+        }
+        boolean tool() { return kind == Kind.TOOL || kind == Kind.SUBTASK || kind == Kind.WEB; }
         Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images) {
             this(key, kind, title, text, streaming, images, ChatFiles.NONE);
         }
@@ -20,7 +36,91 @@ final class Timeline {
             this(key, kind, title, text, streaming, List.of());
         }
     }
+    record Site(String title, String host, String url) { }
+
+    // Only accept actual web addresses in public result fields. Search queries
+    // alone are not URLs and must never be sent to a search engine on a tap.
+    private static void site(LinkedHashMap<String, Site> links, String url, String title) {
+        if (url.isBlank() || url.length() > 8192 || links.size() >= 40) return;
+        try {
+            var uri = java.net.URI.create(url.strip());
+            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) return;
+            if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() > 65535 || uri.getPort() == 0
+                    || url.codePoints().anyMatch(c -> Character.getType(c) == Character.FORMAT)) return;
+            String name = limit(title.replaceAll("[\\p{Cc}\\p{Cf}]+", " ").strip(), 140);
+            String address = uri.toASCIIString();
+            links.putIfAbsent(address, new Site(name, uri.getHost(), address));
+        } catch (IllegalArgumentException invalid) { /* Ignore malformed links. */ }
+    }
+
+    private static void results(LinkedHashMap<String, Site> links, JSONArray data, int depth) {
+        if (depth > 2) return;
+        for (int i = 0; i < Math.min(data.length(), 64) && links.size() < 40; i++) {
+            Object raw = data.opt(i);
+            if (raw instanceof String value) site(links, value, "");
+            else if (raw instanceof JSONObject item) {
+                String label = item.opt("title") instanceof String name ? name : "";
+                for (String key : List.of("url", "link", "href"))
+                    if (item.opt(key) instanceof String url) site(links, url, label);
+                for (String key : List.of("results", "sources", "links", "items", "content")) {
+                    JSONArray children = item.optJSONArray(key);
+                    if (children != null) results(links, children, depth + 1);
+                }
+            }
+        }
+    }
+
+    private static Row web(String id, JSONObject item, boolean done, Row old) {
+        JSONObject action = item.optJSONObject("action");
+        String query = str(item, "query").strip();
+        if (query.isEmpty()) query = str(action, "query").strip();
+        if (query.isEmpty() && old != null) query = old.text();
+        var links = new LinkedHashMap<String, Site>();
+        results(links, array(item, "results"), 0);
+        results(links, array(action, "results"), 0);
+        site(links, str(action, "url"), "");
+        site(links, str(item, "url"), "");
+        if (links.isEmpty()) site(links, query, "");
+        if (links.isEmpty() && old != null) for (Site link : old.sites()) links.put(link.url(), link);
+        String title = switch (str(action, "type")) {
+            case "openPage" -> "查看网页";
+            case "findInPage" -> "页内查找";
+            default -> "网页搜索";
+        };
+        return new Row(id, Kind.WEB, title, limit(query, 2048), !done,
+                List.of(), ChatFiles.NONE, List.of(), List.copyOf(links.values()));
+    }
+
+    interface Edits {
+        void begin(Timeline owner, String cwd);
+        void event(Timeline owner, String key, JSONObject item, boolean done);
+        void end(Timeline owner);
+        ChatFiles links(String cwd, String key, String workingDir, String command);
+    }
+
     private String cwd = "";
+    private Edits edits;
+    void onEdits(Edits listener) { edits = listener; }
+    void watch() { if (edits != null) edits.begin(this, cwd); }
+    void unwatch() { if (edits != null) edits.end(this); }
+
+    void liveItem(String turn, JSONObject item, boolean done) {
+        String type = str(item, "type");
+        if (edits != null && ("commandExecution".equals(type) || "fileChange".equals(type)))
+            edits.event(this, key(turn, str(item, "id")), item, done);
+        item(turn, item, done);
+    }
+
+    boolean observed(String key, ChatFiles writes) {
+        Row row = rows.get(key);
+        if (row == null || row.streaming() || row.commandEnd() == 0 || writes.paths().isEmpty()) return false;
+        var files = ChatFiles.merged(row.files(), writes);
+        if (files.equals(row.files())) return false;
+        put(new Row(key, row.kind(), row.title(), row.text(), false, row.images(), files,
+                row.agentIds(), row.sites(), row.commandEnd()));
+        return true;
+    }
+
     private java.util.function.Consumer<ChatImage> capture;
     void onImageViewed(java.util.function.Consumer<ChatImage> sink) { capture = sink; }
     void setProject(String path) { cwd = path; }
@@ -30,6 +130,7 @@ final class Timeline {
     private final LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
     private final LinkedHashMap<String, StringBuilder> buffers = new LinkedHashMap<>();
     private final LinkedHashMap<String, String> patches = new LinkedHashMap<>();
+    private final LinkedHashMap<String, ChatFiles> pendingFiles = new LinkedHashMap<>();
     private boolean dirty = true;
     private List<Row> cached = List.of();
 
@@ -38,6 +139,7 @@ final class Timeline {
         rows.clear();
         buffers.clear();
         patches.clear();
+        pendingFiles.clear();
         cached = List.of();
     }
 
@@ -62,12 +164,12 @@ final class Timeline {
             Row old = rows.get(entry.getKey());
             if (old == null || !old.streaming()) continue;
             if (old.text().length() != entry.getValue().length())
-                rows.put(old.key(), new Row(old.key(), old.kind(), old.title(), entry.getValue().toString(), true));
+                rows.put(old.key(), old.withText(entry.getValue().toString(), true));
         }
         List<Row> result = new ArrayList<>();
         boolean previousSentImages = false;
         for (Row row : rows.values()) {
-            if (row.kind() == Kind.TOOL || !row.text().isEmpty()) result.add(row);
+            if (row.tool() || !row.text().isEmpty()) result.add(row);
             if (!row.images().isEmpty()) {
                 Row last = result.isEmpty() ? null : result.get(result.size() - 1);
                 String key = row.key() + "/images";
@@ -100,14 +202,32 @@ final class Timeline {
         return cached = List.copyOf(result);
     }
 
-    void prepend(JSONArray newestFirst) {
+    void usage(String turn, String value) {
+        if (!turn.isEmpty()) notice("usage/" + turn, value);
+    }
+
+    void refreshUsage(String thread, TokenUsage.Archive archive) {
+        if (thread.isEmpty()) return;
+        for (String key : List.copyOf(rows.keySet())) {
+            if (!key.startsWith("usage/")) continue;
+            String value = archive.summary(thread, key.substring(6));
+            if (!value.isEmpty() && !value.equals(rows.get(key).text())) notice(key, value);
+        }
+    }
+
+    void prepend(JSONArray newestFirst) { prepend(newestFirst, null); }
+
+    void prepend(JSONArray newestFirst, TokenUsage usage) {
         Timeline earlier = new Timeline();
         earlier.setProject(cwd);
+        earlier.onEdits(edits);
         for (int i = newestFirst.length() - 1; i >= 0; i--) {
             JSONObject turn = newestFirst.optJSONObject(i);
             JSONArray items = array(turn, "items");
             for (int j = 0; j < items.length(); j++) earlier.item(str(turn, "id"), items.optJSONObject(j), true);
             earlier.turnStatus(turn);
+            if (usage != null && turn != null && !"inProgress".equals(str(turn, "status")))
+                earlier.usage(str(turn, "id"), usage.past(turn));
         }
         earlier.rows.putAll(rows);
         rows.clear();
@@ -125,10 +245,11 @@ final class Timeline {
 
     void finish(JSONObject turn) {
         for (Row row : snapshot()) {
-            if (row.streaming()) put(new Row(row.key(), row.kind(), row.title(), row.text(), false, row.images()));
+            if (row.streaming()) put(row.withText(row.text(), false));
         }
         buffers.clear();
         patches.clear();
+        pendingFiles.clear();
         turnStatus(turn);
     }
 
@@ -208,9 +329,18 @@ final class Timeline {
         if (id.isEmpty()) return;
         String text = patchText(changes);
         if (done && text.isEmpty()) text = patchFor(id);
-        if (!done) patches.put(id, text);
+        var earlier = pendingFiles.getOrDefault(id, ChatFiles.NONE);
+        var files = changes.length() == 0 ? earlier : ChatFiles.changes(changes, cwd, earlier);
+        if (!done) {
+            if (!text.isEmpty()) patches.put(id, text);
+            pendingFiles.put(id, files);
+            files = ChatFiles.NONE;
+        } else {
+            pendingFiles.remove(id);
+            if ("declined".equals(status) || "failed".equals(status)) files = ChatFiles.NONE;
+        }
         put(new Row(id, Kind.TOOL, "文件变更" + (changes.length() > 0 ? " · " + changes.length() : "") + outcome(status),
-                limit(text, TOOL_LIMIT), !done));
+                limit(text, TOOL_LIMIT), !done, List.of(), files));
     }
 
     String patchFor(String id) { return patches.getOrDefault(id, ""); }
@@ -241,7 +371,7 @@ final class Timeline {
         return switch (str(item, "type")) {
             case "commandExecution" -> "终端";
             case "fileChange" -> "文件编辑器";
-            case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall" -> {
+            case "mcpToolCall", "dynamicToolCall" -> {
                 String source = str(item, "server");
                 if (source.isBlank()) source = str(item, "namespace");
                 String tool = str(item, "tool");
@@ -252,10 +382,101 @@ final class Timeline {
             case "imageView" -> "图片查看器";
             case "imageGeneration" -> "图片生成";
             case "sleep" -> "定时等待";
-            case "subAgentActivity" -> "子任务";
+            case "subAgentActivity", "collabAgentToolCall" -> "子任务";
             case "functionCallOutput" -> limit(str(item, "name"), 80);
             default -> "";
         };
+    }
+
+    private static String actionLabel(JSONObject item) {
+        if ("subAgentActivity".equals(str(item, "type"))) {
+            return switch (str(item, "kind")) {
+                case "started" -> "已启动";
+                case "interacted" -> "已交互";
+                case "interrupted" -> "已中断";
+                case "completed" -> "已完成";
+                default -> "活动记录";
+            };
+        }
+        return switch (str(item, "tool")) {
+            case "spawnAgent" -> "创建";
+            case "sendInput", "sendMessage" -> "发送消息";
+            case "resumeAgent" -> "恢复";
+            case "followupTask" -> "追加任务";
+            case "wait" -> "等待结果";
+            case "interruptAgent" -> "请求停止";
+            case "closeAgent" -> "关闭";
+            case "listAgents" -> "查看进度";
+            default -> "协作记录";
+        };
+    }
+
+    private static String stateLabel(JSONObject event) {
+        return switch (str(event, "status")) {
+            case "pendingInit" -> "准备中";
+            case "inProgress", "running" -> "执行中";
+            case "completed" -> "已完成";
+            case "interrupted" -> "已中断";
+            case "errored", "failed" -> "失败";
+            case "shutdown" -> "已关闭";
+            case "notFound" -> "未找到";
+            default -> "";
+        };
+    }
+
+    // Keep navigation references separate from rendered, copied and quoted text.
+    private static List<String> targets(JSONObject item) {
+        var ids = new java.util.LinkedHashSet<String>();
+        if (item.opt("agentThreadId") instanceof String agent) ids.add(agent);
+        JSONArray receivers = array(item, "receiverThreadIds");
+        for (int i = 0; i < receivers.length(); i++)
+            if (receivers.opt(i) instanceof String receiver) ids.add(receiver);
+        JSONObject states = item.optJSONObject("agentsStates");
+        if (states != null) for (var keys = states.keys(); keys.hasNext();) ids.add(keys.next());
+        ids.removeIf(id -> id.isBlank() || id.length() > 128 || id.equals(str(item, "senderThreadId")));
+        return List.copyOf(ids);
+    }
+
+    // Display only recorded events and completed replies. Do not render prompts, IDs or raw tool data.
+    private static Row subtask(String id, JSONObject item, boolean done, Row old) {
+        String action = actionLabel(item);
+        String state = stateLabel(item);
+        String title = "子任务 · " + action + (state.isEmpty() ? "" : " · " + state);
+        var text = new StringBuilder("这是 Codex 把部分工作交给其他助手处理时留下的记录。")
+                .append("\n\n").append(state.isEmpty() ? "事件　" : "操作　").append(action);
+        if (!state.isEmpty()) text.append("\n操作状态　").append(state);
+        if (item.opt("model") instanceof String model && model.matches("[a-zA-Z0-9._:/+@-]{1,128}"))
+            text.append("\n模型　").append(model);
+        if (item.opt("reasoningEffort") instanceof String effort && effort.matches("[a-z]{1,20}"))
+            text.append("\n思考强度　").append(Protocol.effortLabel(effort));
+        JSONObject agents = item.optJSONObject("agentsStates");
+        boolean hasReply = false;
+        if (agents != null) {
+            int count = 0;
+            for (var keys = agents.keys(); keys.hasNext() && text.length() < TOOL_LIMIT;) {
+                JSONObject agent = agents.optJSONObject(keys.next());
+                String status = stateLabel(agent);
+                if (status.isEmpty()) continue;
+                text.append("\n\n子任务");
+                if (agents.length() > 1) text.append(" ").append(++count);
+                text.append("　").append(status);
+                if ("completed".equals(str(agent, "status")) && agent.opt("message") instanceof String reply
+                        && !reply.isBlank()) {
+                    text.append("\n").append(limit(reply.strip(), TOOL_LIMIT));
+                    hasReply = true;
+                }
+            }
+        }
+        if (!hasReply) text.append("\n\n这条记录没有附带单独的回复。");
+        var ids = targets(item);
+        if (ids.isEmpty() && old != null) ids = old.agentIds();
+        return new Row(id, Kind.SUBTASK, title, limit(text.toString(), TOOL_LIMIT), !done,
+                List.of(), ChatFiles.NONE, ids);
+    }
+
+    static boolean succeeded(JSONObject item) {
+        String status = str(item, "status");
+        return (status.isEmpty() || "completed".equals(status)) && item.optInt("exitCode", 0) == 0;
     }
 
     void item(String turnId, JSONObject item, boolean done) {
@@ -266,6 +487,8 @@ final class Timeline {
         String type = str(item, "type");
         String title = "", value = "";
         Kind kind = Kind.TOOL;
+        int commandEnd = 0;
+        ChatFiles files = ChatFiles.NONE;
         List<ChatImage> images = List.of();
         switch (type) {
             case "userMessage" -> {
@@ -281,14 +504,28 @@ final class Timeline {
             case "commandExecution" -> {
                 title = "命令" + outcome(str(item, "status"));
                 if (!item.isNull("exitCode")) title += " · 退出码 " + item.optInt("exitCode");
-                value = "$ " + str(item, "command") + "\n" + str(item, "aggregatedOutput");
+                String command = str(item, "command");
+                String prefix = command.isEmpty() && old != null && old.commandEnd() > 0
+                        ? old.text().substring(0, old.commandEnd()) : "$ " + command;
+                if (done && succeeded(item) && prefix.length() >= 2) {
+                    files = ChatFiles.changes(array(item, "changes"), cwd, ChatFiles.NONE);
+                    if (edits != null) files = ChatFiles.merged(files, edits.links(cwd, id,
+                            str(item, "cwd"), prefix.substring(2)));
+                    if (old != null) files = ChatFiles.merged(files, old.files());
+                }
+                commandEnd = Math.min(TOOL_LIMIT, prefix.length());
+                value = prefix + "\n" + str(item, "aggregatedOutput");
             }
             case "fileChange" -> {
                 patch(id, array(item, "changes"), done, str(item, "status"));
                 return;
             }
-            case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "imageGeneration", "imageGroup", "image_group",
-                    "sleep", "subAgentActivity", "functionCallOutput" -> {
+            case "subAgentActivity", "collabAgentToolCall" -> {
+                put(subtask(id, item, done, old));
+                return;
+            }
+            case "mcpToolCall", "dynamicToolCall", "imageGeneration", "imageGroup", "image_group",
+                    "sleep", "functionCallOutput" -> {
                 if (done) images = ChatImage.from(item, cwd);
                 if (!images.isEmpty()) {
                     put(new Row(id, Kind.IMAGES, "", "", false, List.copyOf(images)));
@@ -299,7 +536,10 @@ final class Timeline {
                 value = "failed".equals(str(item, "status")) ? "工具调用失败" : "";
                 if (done && type.equals("imageGeneration") && value.isEmpty()) value = "未提供可预览的图片数据";
             }
-            case "webSearch" -> { title = "网页搜索"; value = str(item, "query"); }
+            case "webSearch" -> {
+                put(web(id, item, done, old));
+                return;
+            }
             case "imageView" -> {
                 value = str(item, "path");
                 ChatImage image = ChatImage.viewed(value, cwd, id);
@@ -324,7 +564,8 @@ final class Timeline {
             images = ChatImage.from(item, cwd);
             value = ChatImage.parseMarkdown(value, cwd, images);
         }
-        put(new Row(id, kind, title, limit(value, kind == Kind.TOOL ? TOOL_LIMIT : CHAT_LIMIT), !done,
-                List.copyOf(images)));
+        String text = limit(value, kind == Kind.TOOL ? TOOL_LIMIT : CHAT_LIMIT);
+        put(new Row(id, kind, title, text, !done, List.copyOf(images), files,
+                List.of(), List.of(), Math.min(commandEnd, text.length())));
     }
 }

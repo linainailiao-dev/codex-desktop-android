@@ -39,6 +39,24 @@ final class ModelSelectionStore implements ChatWorkspace.Selections {
         return edit.commit();
     }
 
+    // Separate keys allow the default model to remain unpinned. A slash inside a
+    // thread ID is percent encoded, so these cannot collide with model choices.
+    private static String fastKey(String channel, String provider, String thread) {
+        return key(channel, provider, "") + "fast/" + Uri.encode(thread);
+    }
+
+    @Override public Boolean readFast(String channel, String provider, String thread) {
+        String name = fastKey(channel, provider, thread);
+        return prefs.contains(name) ? prefs.getBoolean(name, false) : null;
+    }
+
+    @Override public boolean writeFast(String channel, String provider, String thread, boolean fast, boolean rememberLast) {
+        var edit = prefs.edit();
+        if (rememberLast) edit.putBoolean(fastKey(channel, provider, ""), fast);
+        if (!thread.isEmpty()) edit.putBoolean(fastKey(channel, provider, thread), fast);
+        return edit.commit();
+    }
+
     @Override public void deleteThread(String thread) {
         if (thread.isEmpty()) return;
         String suffix = "/" + Uri.encode(thread);
@@ -47,13 +65,24 @@ final class ModelSelectionStore implements ChatWorkspace.Selections {
         edit.apply();
     }
 
+    boolean removeChannel(String channel) {
+        String prefix = channel + "/";
+        var edit = prefs.edit();
+        for (String name : prefs.getAll().keySet()) if (name.startsWith(prefix)) edit.remove(name);
+        return edit.commit();
+    }
+
     void prune(ProviderProfiles.Entry old, ProviderProfiles.Entry next) {
         if (old == null || (next != null && old.modelIds().equals(next.modelIds()))) return;
-        String prefix = old.id() + "/";
+        // A direct BPS catalogue has no authority over the same account's ordinary Codex selection.
+        String prefix = next != null && (old.hasBpsGrant() || next.hasBpsGrant())
+                ? key(old.id(), old.bpsProviderId(), "") : old.id() + "/";
         var edit = prefs.edit();
         for (var row : prefs.getAll().entrySet()) {
             if (!row.getKey().startsWith(prefix)) continue;
             if (next != null) {
+                // Speed is a conversation preference, independent of the catalogue.
+                if (row.getValue() instanceof Boolean) continue;
                 try {
                     var model = new JSONObject(row.getValue().toString()).getString("model");
                     if (next.modelIds().contains(model)) continue;

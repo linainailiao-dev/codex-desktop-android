@@ -50,6 +50,8 @@ final class ChatSettings {
 
     State state() { return new State(values, version, loaded, loading, saving, providers, canChange, status, failed); }
 
+    void updateProfile(ProviderProfiles.Entry entry) { profile = entry; }
+
     void initialize(ProviderProfiles.Entry entry, Runnable ready) {
         profile = entry;
         afterRead = ready;
@@ -107,6 +109,11 @@ final class ChatSettings {
             if (profile.api() && !profile.modelIds().contains(filtered.getOrDefault(MODEL, ""))) {
                 filtered.put(MODEL, profile.modelIds().get(0));
                 filtered.remove(EFFORT);
+            }
+            if (profile.direct()) {
+                var spec = profile.spec(filtered.getOrDefault(MODEL, ""));
+                if (!spec.efforts().contains(filtered.getOrDefault(EFFORT, ""))) filtered.remove(EFFORT);
+                filtered.remove("service_tier");
             }
             values = Map.copyOf(filtered);
             version = "";

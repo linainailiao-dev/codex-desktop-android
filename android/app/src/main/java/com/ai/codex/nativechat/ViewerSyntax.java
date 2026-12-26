@@ -1,0 +1,207 @@
+package com.ai.codex.nativechat;
+
+import static io.github.rosemoe.sora.widget.schemes.EditorColorScheme.*;
+
+import io.github.rosemoe.sora.lang.styling.MappedSpans;
+import io.github.rosemoe.sora.lang.styling.Styles;
+import io.github.rosemoe.sora.text.Content;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/** Read-only files need a single background lexing pass. Use Sora spans, never HTML. */
+final class ViewerSyntax {
+    private static final Set<String> KEYWORDS = new HashSet<>(Arrays.asList((
+            "abstract actual and annotation any as assert async await auto begin bool boolean break byte by case catch "
+            + "char class comp const constructor continue data debugger declare default defer def delete do double dyn "
+            + "elif else end enum except export extends extern false final finally float fn for foreach from fun "
+            + "func function get go goto if implements import in inline instanceof int interface internal is lateinit "
+            + "let local long match mod module mut native new nil not null object of open operator or out override "
+            + "package pass private protected pub public raise readonly record ref require return sealed self set short "
+            + "signed sizeof static strictfp string struct super suspend switch synchronized this throw throws trait "
+            + "transient true try type typealias typedef typeof undefined union unsigned use using val var void volatile "
+            + "when where while with yield done fi then esac do until select echo alias include macro return").split(" ")));
+    private static final Set<String> SQL = Set.of(("select distinct update insert delete where alter create table "
+            + "database group having by order into values join left inner right outer full as commit on not null desc asc "
+            + "primary key index from drop exists constraint limit offset and or like union set case when end").split(" "));
+    private static final Set<String> PLAIN = Set.of("txt", "log", "csv", "tsv", "license", "notice", "copying");
+    private static final Set<String> CONFIG = Set.of("yaml","yml","toml","cfg","ini","properties","conf","json","jsonl","json5","jsonc");
+    private static final Set<String> HASH = Set.of("py","pyi","pyw","sh","bash","zsh","fish","rb","pl","r","php","ps1","dockerfile","makefile","mk","cmake","ex","exs");
+    private static final Set<String> TAGS = Set.of("xml","html","htm","svg","vue","svelte","astro");
+    private final boolean config, hash, sql, tags, markdown, diff, python;
+    private boolean tag, fence;
+    private String comment;
+    private final MappedSpans.Builder spans;
+    private int tokens;
+    private Ink ink;
+    private int lineBase, start, style;
+
+    static void palette(io.github.rosemoe.sora.widget.schemes.EditorColorScheme palette, boolean dark) {
+        for (int id : new int[]{KEYWORD, FUNCTION_NAME, IDENTIFIER_VAR, LITERAL, ATTRIBUTE_NAME,
+                IDENTIFIER_NAME, COMMENT, ANNOTATION, HTML_TAG, OPERATOR})
+            palette.setColor(id, color(id, dark));
+    }
+
+    static int color(int style, boolean dark) {
+        return switch (style) {
+            case KEYWORD -> dark ? 0xffc2a6ff : 0xff7334a9;
+            case FUNCTION_NAME -> dark ? 0xff88c9ff : 0xff155daa;
+            case IDENTIFIER_VAR -> dark ? 0xffffbf80 : 0xff9c4605;
+            case LITERAL -> dark ? 0xff8ddcb2 : 0xff127147;
+            case ATTRIBUTE_NAME -> dark ? 0xff87c7f8 : 0xff185ea3;
+            case IDENTIFIER_NAME -> dark ? 0xff72d6d1 : 0xff007076;
+            case COMMENT -> dark ? 0xff98a7ba : 0xff697689;
+            case ANNOTATION -> dark ? 0xffff97ad : 0xffa72b48;
+            case HTML_TAG -> dark ? 0xffe69bc8 : 0xff8e2876;
+            case OPERATOR -> dark ? 0xffaebbd2 : 0xff536783;
+            default -> 0;
+        };
+    }
+
+    interface Ink { void paint(int from, int end, int colorId); }
+
+    /** Send the same tokens to a selectable shell TextView, without constructing an editor. */
+    static void ranges(String text, int from, int end, String ext, Ink sink) {
+        if (from >= end || PLAIN.contains(ext)) return;
+        var lexer = new ViewerSyntax(ext, 0);
+        lexer.ink = sink;
+        while (from < end && !Thread.currentThread().isInterrupted()) {
+            int stop = text.indexOf('\n', from);
+            if (stop < 0 || stop > end) stop = end;
+            lexer.lineBase = from;
+            lexer.line(0, text.substring(from, stop));
+            lexer.span(0, stop - from, TEXT_NORMAL);
+            from = stop + 1;
+        }
+    }
+
+    static Styles highlight(Content content, String ext) {
+        if (PLAIN.contains(ext)) return null;
+        int count = content.getLineCount();
+        var lexer = new ViewerSyntax(ext, count);
+        for (int i = 0; i < count; i++) {
+            if (Thread.currentThread().isInterrupted() || lexer.tokens > 180000) return null;
+            lexer.line(i, content.getLineString(i));
+        }
+        lexer.spans.determine(count - 1);
+        return new Styles(lexer.spans.build());
+    }
+
+    private ViewerSyntax(String ext, int count) {
+        config = CONFIG.contains(ext);
+        hash = HASH.contains(ext) || config && !ext.startsWith("json");
+        sql = ext.equals("sql") || ext.equals("lua");
+        python = ext.equals("py") || ext.equals("pyi") || ext.equals("pyw");
+        tags = TAGS.contains(ext);
+        markdown = ext.equals("md") || ext.equals("mdx") || ext.equals("markdown");
+        diff = ext.equals("diff") || ext.equals("patch");
+        spans = count == 0 ? null : new MappedSpans.Builder(count);
+    }
+
+    private void span(int row, int column, int style) {
+        if (ink == null) {
+            spans.addIfNeeded(row, column, style);
+            if (style != TEXT_NORMAL) tokens++;
+        } else if (style != this.style) {
+            int at = lineBase + column;
+            if (this.style != TEXT_NORMAL && at > start) ink.paint(start, at, this.style);
+            start = at;
+            this.style = style;
+        }
+    }
+
+    private void line(int row, String s) {
+        String start = s.stripLeading();
+        if (diff) {
+            span(row, 0, s.startsWith("+") ? LITERAL : s.startsWith("-") ? ANNOTATION
+                    : s.startsWith("@@") ? KEYWORD : TEXT_NORMAL);
+            return;
+        }
+        if (markdown) {
+            if (start.startsWith("\u0060\u0060\u0060") || start.startsWith("~~~")) {
+                fence = !fence;
+                span(row, 0, ANNOTATION);
+                comment = null;
+                return;
+            }
+            if (!fence) {
+                span(row, 0, start.startsWith("#") ? KEYWORD : start.startsWith(">") ? COMMENT
+                        : start.startsWith("- ") || start.startsWith("* ") ? FUNCTION_NAME : TEXT_NORMAL);
+                return;
+            }
+        }
+        int len = s.length();
+        if (len == 0) span(row, 0, TEXT_NORMAL);
+        for (int i = 0; i < len;) {
+            int from = i;
+            char ch = s.charAt(i);
+            int style = TEXT_NORMAL;
+            if (comment != null) {
+                style = comment.startsWith("*") || comment.startsWith("-") ? COMMENT : LITERAL;
+                int close = s.indexOf(comment, i);
+                if (close == -1) i = len;
+                else { i = close + comment.length(); comment = null; }
+            } else if ((ch == '#' && hash) || (sql && s.startsWith("--", i))
+                    || (!hash && !tag && s.startsWith("//", i))) {
+                style = COMMENT;
+                i = len;
+            } else if (s.startsWith("/*", i) || (tags && s.startsWith("<!--", i))
+                    || (python && (s.startsWith("\"\"\"", i) || s.startsWith("'''", i)))) {
+                boolean triple = ch == '"' || ch == '\'';
+                style = triple ? LITERAL : COMMENT;
+                String end = ch == '<' ? "-->" : triple ? s.substring(i, i + 3) : "*/";
+                int close = s.indexOf(end, i + (ch == '<' ? 4 : end.length()));
+                if (close < 0) { comment = end; i = len; }
+                else i = close + end.length();
+            } else if (ch == '"' || ch == '\'' || ch == '\u0060') {
+                i++;
+                while (i < len) {
+                    char c = s.charAt(i++);
+                    if (c == '\\' && i < len) i++;
+                    else if (c == ch) break;
+                }
+                int after = skipSpace(s, i);
+                style = after < len && s.charAt(after) == ':' ? ATTRIBUTE_NAME : LITERAL;
+            } else if (tags && ch == '<' && i + 1 < len &&
+                    (Character.isLetter(s.charAt(i+1)) || "/!?".indexOf(s.charAt(i+1)) >= 0)) {
+                tag = true;
+                style = HTML_TAG;
+                i++;
+                if ("/!?".indexOf(s.charAt(i)) >= 0) i++;
+                while (i < len && nameChar(s.charAt(i))) i++;
+            } else if (tag && ch == '>') {
+                tag = false;
+                style = HTML_TAG;
+                i++;
+            } else if (Character.isDigit(ch)) {
+                style = IDENTIFIER_VAR;
+                i++;
+                while (i < len && (Character.isLetterOrDigit(s.charAt(i)) || "._".indexOf(s.charAt(i)) >= 0)) i++;
+            } else if (ch == '@' || ch == '$' || Character.isJavaIdentifierStart(ch)) {
+                i++;
+                while (i < len && (tag ? nameChar(s.charAt(i)) : Character.isJavaIdentifierPart(s.charAt(i)))) i++;
+                int next = skipSpace(s, i);
+                char after = next < len ? s.charAt(next) : 0;
+                String word = s.substring(from, i);
+                if (tag || config && (after == ':' || after == '=')) style = ATTRIBUTE_NAME;
+                else if (ch == '@' || ch == '$') style = ANNOTATION;
+                else if (KEYWORDS.contains(word) || sql && SQL.contains(word.toLowerCase(Locale.ROOT))
+                        || word.equals("True") || word.equals("False") || word.equals("None")) style = KEYWORD;
+                else if (after == '(') style = FUNCTION_NAME;
+                else if (Character.isUpperCase(ch)) style = IDENTIFIER_NAME;
+            } else {
+                if ("+-*/%=&|^!?:<>".indexOf(ch) >= 0) style = OPERATOR;
+                i++;
+            }
+            span(row, from, style);
+        }
+    }
+
+    private static boolean nameChar(char c) { return Character.isJavaIdentifierPart(c) || ".:-".indexOf(c) >= 0; }
+
+    private static int skipSpace(String s, int i) {
+        while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+        return i;
+    }
+}

@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 final class ChatFileCards extends LinearLayout {
     private final ChatStyle ui;
     private final Consumer<String> remove;
-    private List<String> paths = List.of();
+    private ChatFiles bound = ChatFiles.NONE;
 
     ChatFileCards(ChatStyle ui, Consumer<String> remove) {
         super(ui.activity);
@@ -32,8 +32,13 @@ final class ChatFileCards extends LinearLayout {
     }
 
     void bind(List<String> next) {
-        if (paths.equals(next)) return;
-        paths = List.copyOf(next);
+        bind(new ChatFiles("", List.copyOf(next), java.util.Map.of()));
+    }
+
+    void bind(ChatFiles next) {
+        if (bound.paths().equals(next.paths()) && bound.locations().equals(next.locations())) return;
+        bound = next;
+        var paths = next.paths();
         removeAllViews();
         setVisibility(paths.isEmpty() ? GONE : VISIBLE);
         var images = new ArrayList<ChatImage>();
@@ -48,6 +53,8 @@ final class ChatFileCards extends LinearLayout {
     }
 
     private View card(String path, ChatImage image, List<ChatImage> images) {
+        var spots = bound.locations().getOrDefault(path, List.of());
+        boolean source = image == null && (ViewerSource.supports(path) || !spots.isEmpty());
         var file = new File(path);
         String name = file.getName();
         String ext = name.lastIndexOf('.') > 0 ? name.substring(name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "";
@@ -61,7 +68,7 @@ final class ChatFileCards extends LinearLayout {
         } else {
             var icon = new ImageView(ui.activity);
             icon.setBackground(ui.shape(ui.tint, 11, 0));
-            icon.setImageResource(R.drawable.ic_chat_clip);
+            icon.setImageResource(source ? R.drawable.ic_source_file : R.drawable.ic_chat_clip);
             icon.setColorFilter(ui.accent);
             ui.pad(icon, 8, 8, 8, 8);
             row.addView(icon, ui.dp(36), ui.dp(36));
@@ -74,23 +81,26 @@ final class ChatFileCards extends LinearLayout {
         title.setTextDirection(View.TEXT_DIRECTION_LTR);
         labels.addView(title, -1, -2);
         String folder = file.getParentFile() == null ? "" : file.getParentFile().getName();
-        var info = ui.label(kind + (folder.isEmpty() ? "" : "  ·  " + folder), 12, ui.muted, false);
+        String where = spots.isEmpty() ? "" : spots.get(0).label() + (spots.size() > 1 ? " · " + spots.size() + " 处" : "");
+        String detail = (where.isEmpty() ? kind : where) + (folder.isEmpty() ? "" : "  ·  " + folder);
+        var info = ui.label(detail, 12, spots.isEmpty() ? ui.muted : ui.accent, false);
         ui.single(info);
         labels.addView(info, -1, -2);
         row.addView(labels, ui.flex());
         row.setFocusable(true);
-        row.setContentDescription((image == null ? "打开附件 " : "查看大图 ") + name + "，" + kind + "，长按查看路径");
+        row.setContentDescription((image == null ? "打开附件 " : "查看大图 ") + name + "，" + detail + "，长按查看路径");
         int index = images.size() - 1;
         row.setOnClickListener(v -> {
             if (image != null) ChatImageStrip.open(ui, images, index);
-            else open(v, path);
+            else if (source && ui.activity instanceof NativeChatActivity host) host.openSource(path, spots);
+            else external(ui, v, path);
         });
         row.setOnLongClickListener(v -> {
             var dialog = ui.dialog(name).setMessage(path).setPositiveButton("复制路径", (d, i) -> ui.copy(path))
                     .setNegativeButton("关闭", null);
-            if (image != null) dialog.setNeutralButton("用其他应用打开", (d, i) -> {
+            if (image != null || source) dialog.setNeutralButton("用其他应用打开", (d, i) -> {
                 d.dismiss();
-                v.post(() -> { if (v.isAttachedToWindow()) open(v, path); });
+                v.post(() -> { if (v.isAttachedToWindow() && v.getParent() == this) external(ui, v, path); });
             });
             dialog.show();
             return true;
@@ -107,7 +117,8 @@ final class ChatFileCards extends LinearLayout {
         return row;
     }
 
-    private void open(View card, String path) {
+    static void external(ChatStyle ui, View card, String path) {
+        var owner = card.getParent();
         if (!card.isEnabled()) return;
         card.setEnabled(false);
         CompletableFuture.supplyAsync(() -> {
@@ -115,7 +126,7 @@ final class ChatFileCards extends LinearLayout {
             catch (Exception unavailable) { return (Uri) null; }
         }).whenCompleteAsync((uri, error) -> {
             card.setEnabled(true);
-            if (ui.activity.isFinishing() || ui.activity.isDestroyed() || card.getParent() != this
+            if (ui.activity.isFinishing() || ui.activity.isDestroyed() || card.getParent() != owner
                     || !card.isAttachedToWindow() || !ui.activity.hasWindowFocus()) return;
             if (uri == null) {
                 ui.toast("附件已移动、无权读取或不允许用外部应用打开。长按可查看路径");

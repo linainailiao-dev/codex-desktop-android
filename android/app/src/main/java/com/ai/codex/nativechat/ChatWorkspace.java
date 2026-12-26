@@ -20,8 +20,12 @@ final class ChatWorkspace {
         default ProviderProfiles.Choice read(String channel, String provider, String thread) { return null; }
         default boolean write(String channel, String provider, String thread,
                               ProviderProfiles.Choice choice, boolean rememberLast) { return true; }
+        default Boolean readFast(String channel, String provider, String thread) { return null; }
+        default boolean writeFast(String channel, String provider, String thread,
+                                  boolean fast, boolean rememberLast) { return true; }
         default void deleteThread(String thread) { }
     }
+    TokenUsage.Archive archive = TokenUsage.NONE;
     Selections selections = new Selections() { };
     enum Task {
         RUNNING("运行中"), WAITING("待确认"), STOPPING("正在停止"), DONE("已完成"), STOPPED("已停止"), FAILED("执行失败");
@@ -45,7 +49,7 @@ final class ChatWorkspace {
     // Global restrictions apply to all drafts, including those created before the first reply arrives.
     final ChatAccess.Requirements requirements = new ChatAccess.Requirements();
     List<Model> models = List.of();
-    ProviderProfiles.Choice requestedModel;
+    List<Model> backendModels = List.of();
     boolean loadingModels;
     boolean catalogLoaded;
     int modelRequest;
@@ -69,7 +73,8 @@ final class ChatWorkspace {
     }
 
     private void invalidateModels() {
-        models = ProviderProfiles.catalog(profiles.active(), List.of());
+        backendModels = List.of();
+        models = ProviderProfiles.catalog(profiles.active(), backendModels);
         catalogLoaded = false;
         loadingModels = false;
         modelRequest++;
@@ -78,12 +83,35 @@ final class ChatWorkspace {
     }
 
     ProviderProfiles.Choice recall(String thread) {
-        if (requestedModel != null) return requestedModel;
         if (profiles.active().primary() && !settings.state().loaded()) return null;
         String channel = profiles.active().id(), provider = profiles.provider(settings.state());
-        var choice = selections.read(channel, provider, thread);
-        if (choice == null && !thread.isEmpty()) choice = selections.read(channel, provider, "");
-        return available(choice);
+        var saved = thread.isEmpty() ? null : selections.read(channel, provider, thread);
+        if (saved != null) return available(saved);
+        var last = selections.read(channel, provider, "");
+        if (last == null) return null;
+        return available(new ProviderProfiles.Choice(channel, last.model(), preferredEffort(last.model(), last.level())));
+    }
+
+    Boolean recallFast(String thread) {
+        var config = settings.state();
+        if (profiles.active().direct() || profiles.active().primary() && !config.loaded()) return null;
+        String channel = profiles.active().id(), provider = profiles.provider(config);
+        var saved = thread.isEmpty() ? null : selections.readFast(channel, provider, thread);
+        return saved != null ? saved : selections.readFast(channel, provider, "");
+    }
+
+    void rememberFast(String thread, boolean fast, boolean last) {
+        if (profiles.active().direct()) return;
+        if (!selections.writeFast(profiles.active().id(), profiles.provider(settings.state()), thread, fast, last))
+            current.warn("FAST 设置已生效，但无法在本机保存。");
+    }
+
+    String preferredEffort(String modelId, String fallback) {
+        String value = profiles.active().spec(modelId).preferredEffort();
+        if (value.isEmpty()) return fallback;
+        for (var option : models) if (option.id().equals(modelId))
+            return option.efforts().contains(value) ? value : fallback;
+        return catalogLoaded ? fallback : value;
     }
 
     ProviderProfiles.Choice available(ProviderProfiles.Choice choice) {
@@ -191,6 +219,11 @@ final class ChatWorkspace {
         if (current.working()) return true;
         for (var other : parked.values()) if (other.working()) return true;
         return false;
+    }
+
+    void usageImported() {
+        current.usageImported();
+        for (var session : parked.values()) session.usageImported();
     }
 
     void stopAll() {

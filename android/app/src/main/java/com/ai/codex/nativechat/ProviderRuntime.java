@@ -5,10 +5,13 @@ import com.ai.codex.termux.TermuxRuntime;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +31,66 @@ final class ProviderRuntime {
         return path;
     }
 
+    // Only after the old CLI has exited. The UUID directory owns both login modes. Never follow
+    // the session, archive or title-index links into the shared home (or any other symbolic link).
+    static void deleteProfile(Context app, String id) throws IOException {
+        if (!java.util.UUID.fromString(id).toString().equals(id)) throw new IOException();
+        Path root = app.getNoBackupFilesDir().getCanonicalFile().toPath().resolve("native-profiles");
+        if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        Path profile = root.resolve(id);
+        if (Files.notExists(profile, LinkOption.NOFOLLOW_LINKS)) return;
+        Files.walkFileTree(profile, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.deleteIfExists(file);
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                if (error != null) throw error;
+                Files.deleteIfExists(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    // Called only after the user selects direct BPS for this specific, isolated account.
+    static String readLogin(Context app, ProviderProfiles.Entry entry) throws IOException {
+        if (entry.primary() || entry.keyed() || !java.util.UUID.fromString(entry.id()).toString().equals(entry.id()))
+            throw new IOException();
+        var root = app.getNoBackupFilesDir().getCanonicalFile().toPath().resolve("native-profiles");
+        var profile = root.resolve(entry.id());
+        var home = profile.resolve(".codex");
+        var file = home.resolve("auth.json");
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return "";
+        for (var folder : List.of(root, profile, home))
+            if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 1024 * 1024)
+            throw new IOException();
+        try (var in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            return BpsClient.read(in, 1024 * 1024);
+        } catch (BpsGrant.Problem tooBig) { throw new IOException(); }
+    }
+
+    // An import only ever creates a fresh CLI home. Do not write to the original or a saved account.
+    static Path importLogin(Context app, ProviderProfiles.Entry entry, ProviderJson.Login login) throws IOException {
+        if (entry.primary() || entry.keyed() || login.excelOnly() || !java.util.UUID.fromString(entry.id()).toString().equals(entry.id()))
+            throw new IOException();
+        var profiles = directory(app.getNoBackupFilesDir().getCanonicalFile().toPath(), "native-profiles");
+        var channel = Files.createDirectory(profiles.resolve(entry.id()),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        var home = directory(channel, ".codex");
+        var file = Files.createFile(home.resolve("auth.json"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        boolean complete = false;
+        try {
+            Files.writeString(file, login.json(), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            complete = true;
+            return file;
+        } finally {
+            if (!complete) Files.deleteIfExists(file);
+        }
+    }
+
     private static void share(Path home, Path original) throws IOException {
         Path link = home.resolve(original.getFileName());
         if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, original);
@@ -35,7 +98,7 @@ final class ProviderRuntime {
     }
 
     static void configure(Context app, TermuxRuntime runtime, ProcessBuilder builder,
-                          ProviderProfiles.Entry profile, Map<String, String> headers) throws IOException {
+                          ProviderProfiles.Entry profile, Map<String, String> headers, BpsBridge direct) throws IOException {
         if (profile.primary()) {
             if (runtime.standalone) {
                 Path config = runtime.codexHome.toPath().resolve("config.toml");
@@ -47,7 +110,7 @@ final class ProviderRuntime {
             return;
         }
         var profiles = directory(app.getNoBackupFilesDir().getCanonicalFile().toPath(), "native-profiles");
-        var home = directory(directory(profiles, profile.id()), ".codex");
+        var home = directory(directory(profiles, profile.id()), profile.direct() ? ".codex-bps" : ".codex");
         var common = runtime.codexHome.getCanonicalFile().toPath();
         for (String folder : List.of("sessions", "archived_sessions")) share(home, directory(common, folder));
         // A supplementary title cache may be atomically replaced by the CLI. SQLite owns the index.
@@ -68,6 +131,15 @@ final class ProviderRuntime {
         List<String> args = builder.command();
         args.addAll(List.of("-c", "model_provider='" + profile.providerId() + "'"));
         if (profile.api()) {
+            if (profile.direct() != (direct != null)) throw new IOException();
+            if (profile.direct()) {
+                builder.environment().put("NO_PROXY", "127.0.0.1,localhost");
+                builder.environment().put("no_proxy", "127.0.0.1,localhost");
+            }
+            String url = profile.direct() ? direct.baseUrl() : profile.endpoint();
+            String providerName = profile.direct() ? "BPS Direct" : profile.sub2api() ? "Sub2API" : "Native API";
+            // Keep hosted tools outside the direct adapter and avoid native fallback for gateway BPS.
+            if (profile.bps()) args.addAll(List.of("-c", "web_search='disabled'", "-c", "features.image_generation=false"));
             var mapping = new StringJoiner(",", "{", "}");
             var excluded = new StringJoiner(",", "[", "]");
             excluded.add("'" + KEY_ENV + "'");
@@ -79,8 +151,9 @@ final class ProviderRuntime {
                 excluded.add("'" + variable + "'");
             }
             args.addAll(List.of("-c", "model_providers." + profile.providerId()
-                    + "={name='Native API',base_url='" + profile.endpoint() + "',env_key='" + KEY_ENV
+                    + "={name='" + providerName + "',base_url='" + url + "',env_key='" + KEY_ENV
                     + "',wire_api='responses',requires_openai_auth=false,supports_websockets=false"
+                    + (profile.direct() ? ",request_max_retries=0,stream_max_retries=0" : "")
                     + (headerIndex == 0 ? "" : ",env_http_headers=" + mapping) + "}",
                     "-c", "shell_environment_policy.exclude=" + excluded));
         }

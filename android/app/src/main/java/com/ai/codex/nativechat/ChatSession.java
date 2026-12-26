@@ -64,7 +64,7 @@ final class ChatSession {
                  UserRequest prompt, String projectId, ProjectCatalog.State projects, ChatSettings.State settings,
                  CodexAccount.State account, String progress, String retry,
                  String steerTurn, String rejectedDraft, boolean fast, long selection,
-                 Map<String, ChatWorkspace.Task> tasks, boolean steering, ProviderProfiles.State profiles) {
+                 Map<String, ChatWorkspace.Task> tasks, boolean steering, ProviderProfiles.State profiles, TokenUsage.Context usage) {
         Model currentModel() {
             for (Model entry : models)
                 if (model.isEmpty() ? entry.preferred() : entry.id().equals(model)) return entry;
@@ -92,6 +92,10 @@ final class ChatSession {
         boolean canSwitchProvider() {
             return settingsReady() && !settings.loading() && account.login() == null;
         }
+        boolean canEditCatalog() {
+            return canSwitchProvider() || (ready() || working()) && !account.busy() && account.login() == null
+                    && !settings.saving();
+        }
         boolean canChangeAccess() { return ready() || (phase == Phase.RUNNING && !steering); }
         boolean canChooseModel() { return ready() || phase == Phase.RUNNING; }
         boolean working() { return phase == Phase.SENDING || phase == Phase.RUNNING || phase == Phase.STOPPING; }
@@ -103,6 +107,7 @@ final class ChatSession {
     interface Projects extends ThreadHistory.Preferences {
         String check(String path) throws IOException;
         default void viewed(ChatImage image) { }
+        default Timeline.Edits edits() { return null; }
         default String create(String name) throws IOException { throw new IOException("无法创建本地项目"); }
         default String writable(String path) throws IOException { return check(path); }
     }
@@ -118,15 +123,21 @@ final class ChatSession {
     private final LongSupplier now;
     private final String prefix;
     private final LinkedList<UserRequest> requests = new LinkedList<>();
+    private final TokenUsage usage;
     private final Timeline timeline = new Timeline();
     private final ThreadHistory history;
+    private DeleteBatch deleting;
     private long stopDeadline;
     private Phase phase = Phase.CONNECTING;
     private String message = "", cwd, thread = "", title = "", turn = "", finished = "", acceptedDraft = "";
     private String model = "", effort = "", turnsCursor = "";
     private boolean remembered;
-    // In-flight updates are scoped to one turn. Keep the selection locally for later turn/start calls.
-    private String speed = "", threadTier = "";
+    // null inherits the server tier. Only the user's on/off choice survives a restart,
+    // never the tier ID returned by a previous account or model catalogue.
+    private Boolean fastPreference;
+    private static final String FAST_UNAVAILABLE = "当前模型不支持 FAST，暂时使用标准速度。";
+    private String threadTier = "";
+    private String waitingForFast;
     private boolean livePending, liveDirty;
     private long liveNoticeUntil;
     private String liveNotice = "";
@@ -149,6 +160,7 @@ final class ChatSession {
 
     ChatSession(ChatWorkspace workspace, String cwd) {
         this.workspace = workspace;
+        usage = new TokenUsage(workspace.archive);
         this.cwd = cwd;
         prefix = workspace.prefix;
         projects = workspace.projects;
@@ -158,6 +170,7 @@ final class ChatSession {
         account = workspace.account;
         settings = workspace.settings;
         timeline.onImageViewed(projects::viewed);
+        timeline.onEdits(projects.edits());
         access = new ChatAccess(this::rpc, now, this::warn, workspace.requirements);
     }
 
@@ -172,6 +185,7 @@ final class ChatSession {
     }
 
     private void restoreDraft() {
+        fastPreference = workspace.recallFast("");
         var choice = workspace.recall("");
         remembered = choice != null;
         model = remembered ? choice.model() : "";
@@ -195,7 +209,6 @@ final class ChatSession {
         model = config.get(ChatSettings.MODEL);
         effort = config.get(ChatSettings.EFFORT);
         if (thread.isEmpty()) restoreDraft();
-        speed = "";
     }
 
     void describe(Map<String, ChatWorkspace.Task> tasks) {
@@ -209,23 +222,56 @@ final class ChatSession {
                 : working() ? ChatWorkspace.Task.RUNNING : outcome);
     }
 
+    private String effectiveModel(String id) {
+        if (!id.isEmpty()) return id;
+        for (var option : workspace.models) if (option.preferred()) return option.id();
+        return "";
+    }
+
+    private boolean needsFastCatalog() {
+        return Boolean.TRUE.equals(fastPreference) && !workspace.catalogLoaded && workspace.backendModels.isEmpty();
+    }
+
+    // One resolution path for the bolt, new turns and in-flight updates. An unsupported
+    // model uses standard speed without changing a saved preference for future models.
+    private String speedFor(String id, String inherited) {
+        if (workspace.profiles.active().direct()) return "";
+        if (Boolean.FALSE.equals(fastPreference)) return "default";
+        if (fastPreference == null && !isFast(inherited)) return "";
+        for (var option : workspace.models) {
+            if (!option.id().equals(id)) continue;
+            if (option.fastTier().isEmpty()) return "default";
+            return fastPreference == null ? "" : option.fastTier();
+        }
+        return fastPreference == null ? "" : "default";
+    }
+
     State state() {
         var tasks = workspace.tasks();
         var defaults = settings.state();
         boolean useDefaults = thread.isEmpty() && model.isEmpty();
         String inherited = thread.isEmpty() ? defaults.get("service_tier") : threadTier;
-        boolean fast = speed.isEmpty() ? isFast(inherited) : !speed.equals("default");
-        return new State(phase, message, cwd, thread, title, useDefaults ? defaults.get(ChatSettings.MODEL) : model,
-                useDefaults ? defaults.get(ChatSettings.EFFORT) : effort, access.state(), acceptedDraft, timeline.snapshot(),
+        String selected = useDefaults ? defaults.get(ChatSettings.MODEL) : model;
+        String effective = effectiveModel(selected);
+        String speed = speedFor(effective, inherited);
+        boolean fast = !workspace.profiles.active().direct()
+                && (speed.isEmpty() ? isFast(inherited) : !speed.equals("default"));
+        var context = usage.context();
+        if (context.limit() == 0)
+            context = context.withDefault(effective, workspace.profiles.active().spec(effective).context());
+        return new State(phase, message, cwd, thread, title, selected,
+                useDefaults ? workspace.preferredEffort(effective, defaults.get(ChatSettings.EFFORT)) : effort, access.state(), acceptedDraft, timeline.snapshot(),
                 history.rows(), history.loading(), history.more(), loadingEarlier,
                 !turnsCursor.isEmpty(), workspace.models, workspace.loadingModels, requests.peek(), projectId, catalog.state(), defaults,
                 account.state(), progressLabel(), retry, steerTurn(), rejectedDraft, fast, workspace.selection, tasks,
-                !steering.isEmpty(), workspace.profiles);
+                !steering.isEmpty(), workspace.profiles, context);
     }
 
     void connect() { connect(null); }
 
-    void connect(State prior) {
+    void connect(State prior) { connect(prior, null); }
+
+    void connect(State prior, ProviderProfiles.Choice resumeChoice) {
         rpc("initialize", initialize(), (result, error) -> {
             if (error != null) { disconnected("初始化失败 · " + error); return; }
             send(object("method", "initialized"));
@@ -242,7 +288,7 @@ final class ChatSession {
                     message = "未能读取供应商设置，请在设置中刷新或切换账号。";
                     return;
                 }
-                if (workspace.profiles.api()) loadModels();
+                if (workspace.profiles.api() || needsFastCatalog()) requestModels(true);
                 if (restore) {
                     phase = Phase.OPENING;
                     history.restoreSelection(saved -> {
@@ -260,7 +306,7 @@ final class ChatSession {
                 if (saved == null) saved = new ThreadInfo(prior.threadId(), prior.title(), prior.cwd(),
                         System.currentTimeMillis() / 1000L, prior.projectId());
                 history.put(saved);
-                openSaved(saved);
+                openSaved(saved, resumeChoice == null ? workspace.recall(saved.id()) : resumeChoice);
             });
             account.refresh();
             access.loadRequirements(workspace::global);
@@ -268,13 +314,16 @@ final class ChatSession {
     }
 
     void disconnected(String reason) {
+        timeline.unwatch();
         workspace.retire(this);
+        waitingForFast = null;
         outcome = ChatWorkspace.Task.FAILED;
         waitingFor = retry = "";
         requests.clear();
         loadingEarlier = false;
         phase = Phase.FAILED;
         message = reason;
+        if (deleting != null) deleting.finish();
     }
 
     private void send(JSONObject value) { workspace.send(value); }
@@ -332,8 +381,37 @@ final class ChatSession {
     }
 
     void pin(ThreadInfo item, boolean enabled) {
-        if (item == null || history.get(item.id()) == null) return;
+        if (deleting != null || item == null || history.get(item.id()) == null) return;
         history.pin(item.id(), enabled);
+    }
+
+    enum BatchAction { PIN, UNPIN, DELETE }
+    interface BatchReply { void complete(boolean success, String message); }
+
+    private static List<ThreadInfo> uniqueThreads(List<ThreadInfo> items) {
+        var selected = new LinkedHashMap<String, ThreadInfo>();
+        for (var item : items) if (item != null && !item.id().isBlank()) selected.putIfAbsent(item.id(), item);
+        return List.copyOf(selected.values());
+    }
+
+    private boolean unchanged(ThreadInfo item) {
+        var actual = history.get(item.id());
+        return actual != null && actual.pin(item.pinned()).equals(item);
+    }
+
+    void pinMany(List<ThreadInfo> items, boolean enabled, BatchReply done) {
+        if (this != workspace.current || workspace.closing || phase == Phase.EDITING || phase == Phase.FAILED) {
+            done.complete(false, "当前无法修改置顶，请稍后重试");
+            return;
+        }
+        var selected = uniqueThreads(items);
+        var ids = new ArrayList<String>();
+        for (var item : selected) if (unchanged(item)) ids.add(item.id());
+        int skipped = selected.size() - ids.size();
+        int changed = history.pinMany(ids, enabled);
+        String action = enabled ? "置顶" : "取消置顶";
+        done.complete(changed >= 0 && skipped == 0, changed < 0 ? "保存失败，未修改置顶顺序" : "已" + action + " " + changed + " 条"
+                + (skipped == 0 ? "" : "，跳过 " + skipped + " 条已变化的会话"));
     }
 
     private boolean editable(ThreadInfo item) {
@@ -341,8 +419,7 @@ final class ChatSession {
             message = "请先等待当前操作完成。";
             return false;
         }
-        var actual = history.get(item.id());
-        if (actual == null || !actual.pin(item.pinned()).equals(item)) {
+        if (!unchanged(item)) {
             message = "这条会话已经变化，请重新选择。";
             return false;
         }
@@ -393,8 +470,70 @@ final class ChatSession {
         });
     }
 
+    void deleteMany(List<ThreadInfo> items, BatchReply done) {
+        if (this != workspace.current || workspace.closing || !state().ready()) {
+            done.complete(false, "当前无法删除会话，请等待操作结束");
+            return;
+        }
+        phase = Phase.EDITING;
+        message = "";
+        deleting = new DeleteBatch(uniqueThreads(items), done);
+        deleting.next();
+    }
+
+    // Revalidate every confirmed row immediately before its RPC. Never add related conversations.
+    private final class DeleteBatch {
+        private final List<ThreadInfo> items = new ArrayList<>();
+        private final int total;
+        private final BatchReply done;
+        private int cursor, removed, failed;
+        private String waiting = "";
+        private boolean notified;
+
+        DeleteBatch(List<ThreadInfo> selected, BatchReply done) {
+            total = selected.size();
+            // A busy chat that finishes while earlier rows are deleted must still stay excluded.
+            for (var item : selected) if (eligible(item)) items.add(item);
+            this.done = done;
+        }
+
+        private boolean eligible(ThreadInfo item) { return !workspace.active(item.id()) && unchanged(item); }
+
+        void next() {
+            while (cursor < items.size() && !workspace.closing && phase == Phase.EDITING
+                    && workspace.current == ChatSession.this) {
+                var item = items.get(cursor++);
+                if (!eligible(item)) continue;
+                waiting = item.id();
+                notified = false;
+                rpc("thread/delete", object("threadId", waiting), (result, error) -> {
+                    if (deleting != this) return;
+                    // A deletion notice may precede the reply. A missing row after a refresh is not proof.
+                    if (notified || error == null) {
+                        if (!notified) workspace.deleted(item.id());
+                        removed++;
+                    } else failed++;
+                    next();
+                });
+                return;
+            }
+            finish();
+        }
+
+        void finish() {
+            if (deleting != this) return;
+            deleting = null;
+            if (phase == Phase.EDITING) phase = Phase.READY;
+            int skipped = total - removed - failed;
+            done.complete(removed == total, "已删除 " + removed + " 条会话"
+                    + (skipped == 0 ? "" : "，跳过 " + skipped + " 条")
+                    + (failed == 0 ? "" : "，" + failed + " 条未能确认删除，请刷新核对"));
+        }
+    }
+
     void deleted(String id) {
         if (id.isEmpty()) return;
+        if (deleting != null && id.equals(deleting.waiting)) deleting.notified = true;
         history.remove(id);
         if (!id.equals(thread)) return;
         if (!turn.isEmpty()) { disconnected("当前会话已被删除，请重新连接。"); return; }
@@ -426,7 +565,9 @@ final class ChatSession {
                 return;
             }
             leave();
+            fastPreference = workspace.recallFast(source.id());
             configure(result, choice, true);
+            usage.fork(source.id());
             title = str(data, "name").isBlank() ? source.title() : limit(str(data, "name"), 100);
             history.put(new ThreadInfo(id, title, cwd, data.optLong("updatedAt", System.currentTimeMillis() / 1000),
                     projectId, false, true));
@@ -435,14 +576,20 @@ final class ChatSession {
     }
 
     void invalidateModels() {
-        speed = "";
         if (thread.isEmpty()) restoreDraft();
+        else fastPreference = workspace.recallFast(thread);
+        if (waitingForFast != null) cancelFastWait("账号或渠道已变化，草稿已保留，请重新发送。");
     }
 
     void loadModels() { loadModels(false); }
 
     void loadModels(boolean background) {
-        if (workspace.loadingModels || !state().canChooseModel() || (background && !workspace.models.isEmpty())) return;
+        if (!state().canChooseModel() || (background && !workspace.models.isEmpty())) return;
+        requestModels(background);
+    }
+
+    private void requestModels(boolean background) {
+        if (workspace.loadingModels) return;
         workspace.loadingModels = true;
         int revision = ++workspace.modelRequest;
         var profile = workspace.profiles.active();
@@ -451,6 +598,7 @@ final class ChatSession {
             workspace.loadingModels = false;
             if (error != null) {
                 if (!background && !profile.api()) workspace.current.warn("读取模型失败 · " + error);
+                workspace.current.continueFastWait();
                 return;
             }
             List<Model> loaded = new ArrayList<>();
@@ -467,21 +615,19 @@ final class ChatSession {
                 loaded.add(new Model(str(row, "model"), str(row, "displayName"), List.copyOf(efforts),
                         str(row, "defaultReasoningEffort"), row.optBoolean("isDefault"), Model.fastTier(row)));
             }
-            workspace.models = ProviderProfiles.catalog(profile, loaded);
+            workspace.backendModels = List.copyOf(loaded);
+            workspace.models = ProviderProfiles.catalog(workspace.profiles.active(), workspace.backendModels);
             workspace.catalogLoaded = !workspace.models.isEmpty() && str(result, "nextCursor").isEmpty();
             workspace.current.reconcileSelection();
+            workspace.current.continueFastWait();
         });
     }
 
     void selectModel(Model selected, String level) {
         if (!state().canChooseModel() || !workspace.models.contains(selected)
                 || (!level.isEmpty() && !selected.efforts().contains(level))) return;
-        if (state().fast()) {
-            if (selected.fastTier().isEmpty()) {
-                speed = "default";
-                message = "所选模型未提供 FAST，后续消息将使用标准速度。";
-            } else if (!speed.isEmpty()) speed = selected.fastTier();
-        }
+        if (state().fast() && selected.fastTier().isEmpty()) message = FAST_UNAVAILABLE;
+        else if (!selected.fastTier().isEmpty() && message.equals(FAST_UNAVAILABLE)) message = "";
         model = selected.id();
         effort = level;
         remembered = true;
@@ -492,13 +638,14 @@ final class ChatSession {
     void selectFast(String threadId, String directory, String expectedModel, Model expected, boolean enable) {
         State current = state();
         if (!current.canChooseModel() || !thread.equals(threadId) || !cwd.equals(directory)
-                || !current.model().equals(expectedModel) || current.fast() == enable) return;
+                || !current.model().equals(expectedModel) || workspace.profiles.active().direct()) return;
         if (enable && (expected == null || expected.fastTier().isEmpty() || !expected.equals(current.currentModel()))) {
             message = "模型或账号已变化，请重新选择 FAST。";
             return;
         }
-        speed = enable ? expected.fastTier() : "default";
-        publishSelection();
+        fastPreference = enable;
+        workspace.rememberFast(thread, enable, true);
+        if (current.fast() != enable) publishSelection();
     }
 
     // The server snapshots each inference independently. Serialize quick slider/model changes
@@ -509,6 +656,7 @@ final class ChatSession {
         String owner = thread, id = turn;
         JSONObject patch = object("threadId", owner, "turnId", id,
                 "model", model.isEmpty() ? null : model, "effort", effort.isEmpty() ? null : effort);
+        String speed = speedFor(effectiveModel(model), threadTier);
         if (!speed.isEmpty()) {
             try { patch.put("serviceTier", "default".equals(speed) ? JSONObject.NULL : speed); }
             catch (JSONException invalid) { throw new IllegalArgumentException(invalid); }
@@ -519,8 +667,13 @@ final class ChatSession {
             if (!sameTurn(owner, id)) return;
             livePending = false;
             if (phase != Phase.RUNNING) return;
-            if (liveDirty) { publishSelection(); return; }
             boolean applied = error == null && "applied".equals(str(result, "status"));
+            if (applied) {
+                String nextModel = str(patch, "model");
+                if (!activeTools.isEmpty() || !requests.isEmpty() || !waitingFor.isEmpty()) usage.model(nextModel);
+                else usage.nextModel(nextModel);
+            }
+            if (liveDirty) { publishSelection(); return; }
             if (applied) {
                 liveNotice = "设置已更新，后续模型请求生效";
                 liveNoticeUntil = now.getAsLong() + 3200;
@@ -583,20 +736,28 @@ final class ChatSession {
         }
     }
 
-    void applyChoice(ProviderProfiles.Choice pick) {
-        if (!workspace.profiles.active().id().equals(pick.channel()) || !state().settingsReady()) return;
-        for (var option : workspace.models) {
-            if (!pick.model().equals(option.id())) continue;
-            String level = option.efforts().contains(pick.level()) ? pick.level() : "";
-            selectModel(option, level);
-            if (!settings.state().editable()) {
-                warn("当前模型已切换，配置不可写，未修改渠道默认值。");
-                return;
+    // Metadata saves never select a provider or write the CLI's default model. Reopen only when
+    // the live thread needs a different context window, using its exact model rather than a fallback.
+    ProviderProfiles.Choice updateModelSettings(ProviderProfiles.State updated, State prior, boolean mayRestart) {
+        String id = effectiveModel(prior.model());
+        var before = workspace.profiles.active().spec(id);
+        var entry = updated.active();
+        var after = entry.spec(id);
+        workspace.profiles = updated;
+        settings.updateProfile(entry);
+        workspace.models = ProviderProfiles.catalog(entry, workspace.backendModels);
+        if (id.isEmpty() || before.equals(after)) return null;
+        String level = prior.effort();
+        if (!before.preferredEffort().equals(after.preferredEffort()) || before.reasoning() && !after.reasoning()) {
+            level = workspace.preferredEffort(id, "");
+            if (id.equals(model)) {
+                effort = level;
+                // Do not replace the last-used model of a different conversation.
+                if (!thread.isEmpty() || remembered) workspace.remember(thread, selection(), thread.isEmpty());
             }
-            settings.model(settings.state().version(), workspace.models, option.id(), level);
-            return;
         }
-        warn("这个模型已不在当前渠道中，请重新选择。");
+        if (!mayRestart || thread.isEmpty() || before.context() == after.context()) return null;
+        return new ProviderProfiles.Choice(entry.id(), id, level);
     }
 
     void saveModel(String version, String id, String level) {
@@ -620,15 +781,19 @@ final class ChatSession {
     }
 
     private void clearThread() {
+        timeline.unwatch();
         if (this == workspace.current) workspace.selection++;
         livePending = liveDirty = false;
         liveNoticeUntil = 0;
+        usage.thread("", false);
         thread = title = turnsCursor = message = turn = finished = "";
         acceptedDraft = rejectedDraft = steering = nextDraft = retry = waitingFor = "";
         activeTools.clear();
         model = effort = "";
         remembered = false;
-        speed = threadTier = "";
+        fastPreference = null;
+        waitingForFast = null;
+        threadTier = "";
         access.reset();
         requests.clear();
         timeline.clear();
@@ -658,10 +823,9 @@ final class ChatSession {
                 if (preferred.isEmpty() && selected.api()) preferred = selected.active().modelIds().get(0);
                 if (!preferred.isEmpty()) params.put("model", preferred);
             }
-            if (selected.api()) {
-                int context = selected.active().spec(str(params, "model")).context();
-                if (context > 0) params.put("config", object("model_context_window", context));
-            }
+            String id = effectiveModel(str(params, "model"));
+            int context = selected.active().spec(id).context();
+            if (context > 0) params.put("config", object("model_context_window", context));
             return params;
         } catch (JSONException invalid) { throw new IllegalArgumentException(invalid); }
     }
@@ -674,10 +838,11 @@ final class ChatSession {
                 && (!profiles.api() || profiles.active().modelIds().contains(str(result, "model")));
     }
 
-    private void openSaved(ThreadInfo row) {
+    private void openSaved(ThreadInfo row) { openSaved(row, workspace.recall(row.id())); }
+
+    private void openSaved(ThreadInfo row, ProviderProfiles.Choice choice) {
         phase = Phase.OPENING;
         message = "";
-        var choice = workspace.recall(row.id());
         rpc("thread/resume", withProvider(choice, object("threadId", row.id(), "excludeTurns", true, "approvalsReviewer", "user")),
                 (result, error) -> {
             phase = Phase.READY;
@@ -703,14 +868,18 @@ final class ChatSession {
         thread = str(result.optJSONObject("thread"), "id");
         cwd = str(result, "cwd");
         timeline.setProject(cwd);
+        usage.thread(thread, created);
         projectId = str(result.optJSONObject("thread"), "projectId");
         if (projectId.isEmpty()) {
             var project = catalog.state().forRoot(cwd);
             if (project != null) projectId = project.id();
         }
         threadTier = str(result, "serviceTier");
+        if (!created) fastPreference = workspace.recallFast(thread);
+        else if (fastPreference != null) workspace.rememberFast(thread, fastPreference, false);
+        if (needsFastCatalog()) requestModels(true);
         model = str(result, "model");
-        effort = str(result, "reasoningEffort");
+        effort = workspace.preferredEffort(model, str(result, "reasoningEffort"));
         var valid = workspace.available(choice);
         remembered = valid != null && model.equals(valid.model());
         if (remembered) {
@@ -718,6 +887,11 @@ final class ChatSession {
             if (created) workspace.remember(thread, valid, false);
         }
         access.configured(result);
+    }
+
+    void usageImported() {
+        usage.restore();
+        timeline.refreshUsage(thread, workspace.archive);
     }
 
     void earlier() {
@@ -734,7 +908,7 @@ final class ChatSession {
                 message = "读取对话失败 · " + error;
                 return;
             }
-            timeline.prepend(array(result, "data"));
+            timeline.prepend(array(result, "data"), usage);
             turnsCursor = str(result, "nextCursor");
             if (first && this == workspace.current) history.select(thread);
         });
@@ -742,10 +916,6 @@ final class ChatSession {
 
     void submit(String draftId, String text) {
         if (!state().ready() || text.isBlank() || draftId.isEmpty()) return;
-        if (workspace.requestedModel != null) {
-            message = "正在确认所选模型和思考强度，请稍后发送。";
-            return;
-        }
         if (!workspace.profiles.active().primary() && !settings.state().loaded()) {
             message = "未能读取供应商配置，请在设置中刷新后再发送。";
             return;
@@ -783,16 +953,34 @@ final class ChatSession {
     }
 
     private void startTurn(String text) {
-        boolean requestedFast = !speed.isEmpty() && !speed.equals("default");
-        if (requestedFast) {
-            Model active = state().currentModel();
-            if (active == null || !speed.equals(active.fastTier())) {
-                phase = Phase.READY;
-                speed = "default";
-                message = "后端返回的模型不支持所选 FAST 档位。已保留草稿，请重新选择速度后发送。";
-                return;
-            }
+        // The first send after a cold start can beat model/list. Join that request
+        // instead of forgetting FAST, duplicating the turn, or using a cached tier ID.
+        if (needsFastCatalog()) {
+            waitingForFast = text;
+            requestModels(true);
+            return;
         }
+        sendTurn(text);
+    }
+
+    private void continueFastWait() {
+        if (waitingForFast == null || phase != Phase.SENDING || workspace.closing) return;
+        String text = waitingForFast;
+        waitingForFast = null;
+        if (needsFastCatalog()) message = "暂时无法确认 FAST，本次使用标准速度，已保留 FAST 偏好。";
+        sendTurn(text);
+    }
+
+    private void cancelFastWait(String reason) {
+        waitingForFast = null;
+        rejectedDraft = nextDraft;
+        phase = Phase.READY;
+        message = reason;
+    }
+
+    private void sendTurn(String text) {
+        String speed = speedFor(effectiveModel(model), threadTier);
+        boolean requestedFast = !speed.isEmpty() && !speed.equals("default");
         rpc("turn/start", turn(thread, text, prefix, model, effort, speed), (result, error) -> {
             if (error != null) {
                 if (turn.isEmpty()) phase = Phase.READY;
@@ -815,6 +1003,8 @@ final class ChatSession {
         if (this == workspace.current) history.select(thread);
         rejectedDraft = steering = "";
         turn = id;
+        usage.begin(id, model, now.getAsLong());
+        timeline.watch();
         providerIssue = "";
         waitingFor = "";
         outputTokens = -1;
@@ -828,6 +1018,7 @@ final class ChatSession {
 
     void stop() {
         if (phase != Phase.SENDING && phase != Phase.RUNNING) return;
+        if (waitingForFast != null) { cancelFastWait("已取消发送，草稿已保留。"); return; }
         phase = Phase.STOPPING;
         stopDeadline = now.getAsLong() + 15000;
         while (!requests.isEmpty()) answer(requests.peek(), false, List.of());
@@ -884,6 +1075,7 @@ final class ChatSession {
     }
 
     private String progressLabel() {
+        if (waitingForFast != null) return "正在确认 FAST 档位…";
         if (phase != Phase.RUNNING) return "";
         if (!steering.isEmpty()) return "正在发送插话…";
         if (livePending) return "正在更新当前任务设置…";
@@ -1031,7 +1223,9 @@ final class ChatSession {
         };
         JSONArray items = array(data, "items");
         for (int i = 0; i < items.length(); i++) timeline.restoreReply(turn, items.optJSONObject(i));
+        timeline.unwatch();
         timeline.finish(data);
+        timeline.usage(turn, usage.complete(data, now.getAsLong()));
         finished = turn;
         boolean resume = phase == Phase.STOPPING && access.state().queued() != null
                 && outcome == ChatWorkspace.Task.STOPPED && !workspace.closing;
@@ -1130,6 +1324,12 @@ final class ChatSession {
         JSONObject turnData = params.optJSONObject("turn");
         String id = turnData == null ? str(params, "turnId") : str(turnData, "id");
         if ("turn/started".equals(method)) { begin(id); return; }
+        if ("thread/tokenUsage/updated".equals(method) && turn.isEmpty()) {
+            JSONObject counters = params.optJSONObject("tokenUsage");
+            if (finished.isEmpty()) usage.snapshot(counters, model);
+            else if (id.equals(finished) && usage.update(id, counters, false)) timeline.usage(id, usage.summary());
+            return;
+        }
         if (turn.isEmpty() || !turn.equals(id)) return;
         String itemId = Timeline.key(turn, str(params, "itemId"));
         switch (method) {
@@ -1147,7 +1347,7 @@ final class ChatSession {
                     case "contextCompaction" -> "正在整理上下文";
                     default -> "正在处理";
                 });
-                timeline.item(turn, item, done);
+                timeline.liveItem(turn, item, done);
             }
             case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
                     "item/reasoning/textDelta" -> activity("正在思考");
@@ -1159,9 +1359,11 @@ final class ChatSession {
             case "hook/started" -> activity("正在运行项目钩子");
             case "item/autoApprovalReview/completed", "hook/completed" -> activity("正在继续任务");
             case "item/commandExecution/terminalInteraction" -> activity("正在操作终端");
+            case "model/rerouted" -> usage.model(str(params, "toModel"));
             case "thread/tokenUsage/updated" -> {
-                JSONObject usage = params.optJSONObject("tokenUsage");
-                JSONObject total = usage == null ? null : usage.optJSONObject("total");
+                JSONObject counters = params.optJSONObject("tokenUsage");
+                usage.update(id, counters, false);
+                JSONObject total = counters == null ? null : counters.optJSONObject("total");
                 long value = total == null ? -1 : total.optLong("outputTokens", -1);
                 if (value > outputTokens) {
                     if (outputTokens >= 0) activity("收到模型输出统计");

@@ -7,7 +7,9 @@ import java.util.Map;
 import java.util.Set;
 
 /** Transient credentials for one endpoint. Null headers preserve an existing set, an empty map clears it. */
-record ProviderSecrets(String key, Map<String, String> headers) {
+record ProviderSecrets(String key, Map<String, String> headers, ProviderJson.Login login, BpsGrant grant) {
+    ProviderSecrets(String key, Map<String, String> headers, ProviderJson.Login login) { this(key, headers, login, null); }
+    ProviderSecrets(String key, Map<String, String> headers) { this(key, headers, null); }
     private static final int MAX_HEADERS = 16, MAX_LENGTH = 8192;
     private static final Set<String> RESERVED = Set.of(
             "host", "authorization", "proxy-authorization", "proxy-authenticate", "www-authenticate",
@@ -18,6 +20,8 @@ record ProviderSecrets(String key, Map<String, String> headers) {
     static final ProviderSecrets KEEP = new ProviderSecrets("", null);
 
     ProviderSecrets {
+        if ((login != null || grant != null) && (!"".equals(key) || headers != null))
+            throw new IllegalArgumentException("不能混用账号和渠道凭据");
         if (key == null || (!key.isEmpty() && !ProviderProfiles.validKey(key)))
             throw new IllegalArgumentException("请输入完整的 API Key");
         if (headers != null) headers = checkedHeaders(headers);

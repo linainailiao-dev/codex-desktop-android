@@ -23,13 +23,14 @@ import java.util.function.Consumer;
 /** One owned CLI process. Neither the desktop launcher nor its auth/installation routines run here. */
 final class NativeEngine {
     interface Output {
-        void opening();
+        void opening(TermuxRuntime runtime);
         void changed(ChatSession.State state);
         void ended(String reason);
     }
 
     private final Context app;
     private final Output output;
+    private final CommandTracker edits;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1,
             task -> new Thread(task, "native-codex-state"));
@@ -39,9 +40,10 @@ final class NativeEngine {
     private TermuxRuntime runtime;
     private ProviderStore store;
     private ModelSelectionStore selections;
-    private long generation;
+    private volatile long generation;
     private boolean monitoring, connecting;
     private AppServer server;
+    private BpsBridge direct;
     private ChatWorkspace sessions;
     private boolean host, closing, scheduled, finished;
     private volatile boolean retired;
@@ -49,6 +51,10 @@ final class NativeEngine {
     NativeEngine(Context context, Output output) {
         app = context.getApplicationContext();
         this.output = output;
+        edits = new CommandTracker(app, result -> post(() -> {
+            result.run();
+            publish();
+        }));
         worker.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     }
 
@@ -64,7 +70,7 @@ final class NativeEngine {
                 main.post(() -> {
                     if (retired) return;
                     try {
-                        output.opening();
+                        output.opening(runtime);
                         PhoneControl control = PhoneControl.get(app);
                         post(() -> {
                             host = true;
@@ -90,19 +96,40 @@ final class NativeEngine {
             profiles = ProviderProfiles.State.INITIAL.message("未能读取供应商列表，当前使用原有账号。原配置已保留。", true);
         }
         launch(profiles, null);
+        UsageStore.get(app).start(runtime.codexHome, () -> post(() -> {
+            if (!closing && sessions != null && sessions.current != null) {
+                sessions.usageImported();
+                publish();
+            }
+        }));
     }
 
     // Network I/O never occupies the engine queue that handles running turns.
     private final java.util.concurrent.ExecutorService discovery =
-            java.util.concurrent.Executors.newSingleThreadExecutor(task -> new Thread(task, "channel-models"));
+            java.util.concurrent.Executors.newFixedThreadPool(2, task -> new Thread(task, "provider-requests"));
 
-    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input,
+    void discoverBps(ProviderProfiles.Entry old, ProviderSecrets input, Consumer<ProviderDiscovery.Result> reply) {
+        post(() -> {
+            try {
+                var grant = store.grant(old, input);
+                discovery.execute(() -> {
+                    var result = BpsClient.discover(grant);
+                    main.post(() -> { if (!retired) reply.accept(result); });
+                });
+            } catch (Exception unavailable) {
+                String hint = unavailable instanceof BpsGrant.Problem problem ? problem.getMessage() : BpsGrant.NEED;
+                main.post(() -> reply.accept(new ProviderDiscovery.Result(java.util.List.of(), hint)));
+            }
+        });
+    }
+
+    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input, boolean manifest,
                   Consumer<ProviderDiscovery.Result> reply) {
         post(() -> {
             try {
                 var secrets = store.resolve(old, endpoint, input);
                 discovery.execute(() -> {
-                    var result = ProviderDiscovery.fetch(endpoint, secrets.key(), secrets.headers());
+                    var result = ProviderDiscovery.fetch(endpoint, secrets.key(), secrets.headers(), manifest);
                     main.post(() -> { if (!retired) reply.accept(result); });
                 });
             } catch (Exception unavailable) {
@@ -112,34 +139,68 @@ final class NativeEngine {
         });
     }
 
+    private void readSub2(long epoch, ProviderProfiles.Entry entry, Consumer<Sub2Usage> reply) {
+        if (closing || epoch != generation || !entry.sub2api()) return;
+        try {
+            var secrets = store.resolve(entry, entry.endpoint(), ProviderSecrets.KEEP);
+            discovery.execute(() -> {
+                if (retired || epoch != generation) return;
+                var response = ProviderHttp.get(ProviderHttp.Route.USAGE, entry.endpoint(), secrets.key(), secrets.headers());
+                var result = response.error().isEmpty()
+                        ? Sub2Usage.parse(entry.id(), response.body(), secrets.key())
+                        : Sub2Usage.failure(entry.id(), response.error());
+                post(() -> {
+                    if (closing || epoch != generation) return;
+                    reply.accept(result);
+                    publish();
+                });
+            });
+        } catch (Exception unavailable) {
+            reply.accept(Sub2Usage.failure(entry.id(), "无法读取此渠道的密钥，请在供应商设置中重新填写"));
+        }
+    }
+
     void profile(long selection, ProviderProfiles.Action action, ProviderProfiles.Entry entry,
-                 ProviderSecrets credentials, ProviderProfiles.Choice choice, Consumer<String> reply) {
+                 ProviderSecrets credentials, Consumer<String> reply) {
         post(() -> {
             if (closing || sessions == null || sessions.selection != selection) {
                 main.post(() -> reply.accept("当前会话已变化，请重新选择"));
                 return;
             }
             var prior = sessions.current.state();
-            if (!prior.canSwitchProvider() || sessions.hasBackgroundWork()) {
-                main.post(() -> reply.accept("请等待任务和登录操作结束后再试"));
+            boolean mayRestart = prior.canSwitchProvider() && !sessions.hasBackgroundWork();
+            if (!prior.canEditCatalog()) {
+                main.post(() -> reply.accept("请等待连接或登录操作完成后重试"));
+                return;
+            }
+            if (!mayRestart && (action == ProviderProfiles.Action.USE || action == ProviderProfiles.Action.REMOVE
+                    || action == ProviderProfiles.Action.SAVE && prior.profiles().active().id().equals(entry.id()))) {
+                main.post(() -> reply.accept("任务运行中可添加模型，切换或修改当前连接请等待任务结束"));
                 return;
             }
             try {
-                var changed = store.update(action, entry, credentials, prior.account());
-                selections.prune(prior.profiles().find(entry.id()), changed.find(entry.id()));
-                // An inactive API can be edited without changing a chat's destination.
+                var changed = store.update(action, entry, credentials, mayRestart);
+                if (action != ProviderProfiles.Action.REMOVE)
+                    selections.prune(prior.profiles().find(entry.id()), changed.find(entry.id()));
+                // Editing or removing an inactive profile must not restart the current CLI.
                 if (!entry.id().equals(prior.profiles().active().id())
                         && changed.active().equals(prior.profiles().active())) {
-                    sessions.profiles = changed;
+                    sessions.profiles = finishRemovals(changed);
                     publish();
-                } else {
-                    launch(changed, prior);
-                    if (!finished && choice != null && sessions.profiles.active().id().equals(choice.channel()))
-                        sessions.requestedModel = choice;
-                }
+                } else if (action == ProviderProfiles.Action.SAVE_MODEL || action == ProviderProfiles.Action.ADD_MODELS) {
+                    if (action == ProviderProfiles.Action.ADD_MODELS && direct != null)
+                        direct.updateModels(changed.active().modelIds());
+                    var resume = sessions.current.updateModelSettings(changed, prior, mayRestart);
+                    if (resume != null) launch(changed, prior, resume);
+                    else publish();
+                } else if (mayRestart) launch(changed, prior);
+                // Publish edits before returning to the provider list so it cannot show stale values.
+                if (!finished) deliver(sessions.current.state());
                 main.post(() -> reply.accept(""));
             } catch (Exception unavailable) {
-                main.post(() -> reply.accept("无法保存，请检查密钥和账号状态"));
+                String hint = action == ProviderProfiles.Action.REMOVE ? "删除失败，请重新打开账号列表后重试"
+                        : unavailable instanceof BpsGrant.Problem error ? error.getMessage() : "无法保存，请检查密钥和账号状态";
+                main.post(() -> reply.accept(hint));
             }
         });
     }
@@ -153,14 +214,24 @@ final class NativeEngine {
         }
     }
 
-    private void launch(ProviderProfiles.State profiles, ChatSession.State prior) {
+    private ProviderProfiles.State finishRemovals(ProviderProfiles.State profiles) {
+        return store.finishRemovals(selections) ? profiles
+                : profiles.message("账号已从列表移除，部分本机数据清理失败。下次启动时会重试。", true);
+    }
+
+    private void launch(ProviderProfiles.State target, ChatSession.State prior) { launch(target, prior, null); }
+
+    private void launch(ProviderProfiles.State target, ChatSession.State prior, ProviderProfiles.Choice resume) {
+        edits.reset();
         long epoch = ++generation;
+        if (direct != null) { direct.close(); direct = null; }
         long selection = sessions == null ? 0 : sessions.selection + 1;
         connecting = true;
         if (server != null) {
             server.close();
             server = null;
         }
+        var profiles = finishRemovals(target);
         try {
             ProcessBuilder builder = new ProcessBuilder("/system/bin/linker64",
                     new File(runtime.prefix, "bin/codex").getPath(), "app-server", "--stdio",
@@ -174,10 +245,12 @@ final class NativeEngine {
             env.put("CODEX_TOOLS_DIR", new File(app.getFilesDir(), "codex-tools").getPath());
             if (Environment.isExternalStorageManager())
                 env.put("CODEX_TERMUX_SHARED_STORAGE", Environment.getExternalStorageDirectory().getCanonicalPath());
-            var secrets = profiles.api() ? store.resolve(profiles.active(), profiles.active().endpoint(), ProviderSecrets.KEEP)
+            var entry = profiles.active();
+            if (entry.direct()) direct = new BpsBridge(store.grant(entry, ProviderSecrets.KEEP), entry.modelIds());
+            var secrets = entry.keyed() ? store.resolve(entry, entry.endpoint(), ProviderSecrets.KEEP)
                     : new ProviderSecrets("", java.util.Map.of());
-            ProviderRuntime.configure(app, runtime, builder, profiles.active(), secrets.headers());
-            if (profiles.api()) env.put(ProviderRuntime.KEY_ENV, secrets.key());
+            ProviderRuntime.configure(app, runtime, builder, entry, secrets.headers(), direct);
+            if (entry.api()) env.put(ProviderRuntime.KEY_ENV, entry.direct() ? direct.localKey() : secrets.key());
             Process process;
             try { process = builder.start(); }
             finally { env.clear(); }
@@ -189,6 +262,7 @@ final class NativeEngine {
             var prefs = app.getSharedPreferences("native-chat", Context.MODE_PRIVATE);
             sessions = new ChatWorkspace(runtime.prefix.getPath(),
                     new ChatSession.Projects() {
+                        public Timeline.Edits edits() { return edits; }
                         public void viewed(ChatImage image) { ChatImageStrip.capture(app, image); }
                         public String selectedThread() {
                             String id = prefs.getString("selected-thread-id", "");
@@ -226,12 +300,15 @@ final class NativeEngine {
                     server::send, SystemClock::elapsedRealtime);
             sessions.selection = selection;
             sessions.selections = selections;
+            sessions.archive = UsageStore.get(app);
             sessions.profiles = profiles;
+            var active = profiles.active();
+            if (active.sub2api()) sessions.account.gateway(active.id(), reply -> readSub2(epoch, active, reply));
             sessions.models = ProviderProfiles.catalog(profiles.active(), java.util.List.of());
             sessions.current = new ChatSession(sessions, prior == null ? runtime.projects.getPath() : prior.cwd());
             if (profiles.error()) sessions.current.warn(profiles.notice());
             server.start();
-            sessions.current.connect(prior);
+            sessions.current.connect(prior, resume);
             publish();
             if (monitoring) return;
             monitoring = true;
@@ -276,6 +353,25 @@ final class NativeEngine {
         });
     }
 
+    void batch(long selection, ChatSession.BatchAction action, java.util.List<ChatSession.ThreadInfo> items,
+               ChatSession.BatchReply reply) {
+        post(() -> {
+            if (sessions == null || closing || selection != sessions.selection) {
+                main.post(() -> reply.complete(false, "当前会话已切换，请核对勾选后重试"));
+                return;
+            }
+            var current = sessions.current;
+            ChatSession.BatchReply done = (success, text) -> {
+                // Deleting the open thread changes selection. Check the owner, not the original generation.
+                if (!closing && current == sessions.current) deliver(current.state());
+                main.post(() -> reply.complete(success, text));
+            };
+            if (action == ChatSession.BatchAction.DELETE) current.deleteMany(items, done);
+            else current.pinMany(items, action == ChatSession.BatchAction.PIN, done);
+            publish();
+        });
+    }
+
     private void publish() {
         if (scheduled || finished || closing) return;
         scheduled = true;
@@ -283,16 +379,6 @@ final class NativeEngine {
         worker.schedule(() -> {
             scheduled = false;
             if (finished || closing) return;
-            // Keep a channel/model selection alive through activity recreation and slow reconnects.
-            if (sessions.requestedModel != null) {
-                var current = sessions.current.state();
-                if (current.settingsReady() && !current.settings().loading()
-                        && (sessions.requestedModel.level().isEmpty() || !current.loadingModels())) {
-                    var choice = sessions.requestedModel;
-                    sessions.requestedModel = null;
-                    sessions.current.applyChoice(choice);
-                }
-            }
             ChatSession.State next = sessions.current.state();
             if (next.phase() == ChatSession.Phase.FAILED && !sessions.hasBackgroundWork()) {
                 if (connecting && !next.profiles().active().primary()) recoverProvider();
@@ -300,12 +386,16 @@ final class NativeEngine {
                 return;
             }
             if (next.phase() != ChatSession.Phase.CONNECTING) connecting = false;
-            // Slow layout or app switching must not build a backlog of old frames.
-            if (latest.getAndSet(next) == null) main.post(() -> {
-                ChatSession.State current = latest.getAndSet(null);
-                if (!retired) output.changed(current);
-            });
+            deliver(next);
         }, 40, TimeUnit.MILLISECONDS);
+    }
+
+    private void deliver(ChatSession.State next) {
+        // Slow layout or app switching must not build a backlog of old frames.
+        if (latest.getAndSet(next) == null) main.post(() -> {
+            ChatSession.State current = latest.getAndSet(null);
+            if (!retired) output.changed(current);
+        });
     }
 
     private void post(Runnable work) {
@@ -334,6 +424,8 @@ final class NativeEngine {
         finished = true;
         retired = true;
         if (server != null) server.close();
+        if (direct != null) { direct.close(); direct = null; }
+        edits.close();
         discovery.shutdownNow();
         worker.shutdown();
         main.post(() -> {

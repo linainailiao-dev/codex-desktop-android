@@ -51,6 +51,7 @@ final class ProviderPage extends SettingsLayout {
     }
 
     void primary(String title, Runnable action) {
+        actions.removeAllViews();
         primary = button(title, action);
         actions.addView(primary, -1, -2);
         actions.setVisibility(View.VISIBLE);

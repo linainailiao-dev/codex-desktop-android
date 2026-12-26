@@ -57,7 +57,13 @@ final class CodexAccount {
 
     void clearQuota() { quota.clear(); }
 
+    void gateway(String channel, AccountQuota.GatewayReader reader) { quota.gateway(channel, reader); }
+
     void readQuota(boolean force) {
+        if (quota.state().gateway() != null) {
+            quota.read(force);
+            return;
+        }
         if (reading) {
             pendingQuota = true;
             forceQuota |= force;

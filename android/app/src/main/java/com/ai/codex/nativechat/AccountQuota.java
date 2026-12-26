@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import org.json.JSONObject;
 
@@ -13,7 +14,13 @@ import org.json.JSONObject;
 final class AccountQuota {
     record Window(String label, int remaining, long resetsAt) { }
     record Bucket(String id, String name, List<Window> windows, String credits, boolean restricted) { }
-    record State(List<Bucket> buckets, boolean reading, boolean failed, boolean blocked, long asOf) {
+    interface GatewayReader { void read(Consumer<Sub2Usage> reply); }
+    record State(List<Bucket> buckets, boolean reading, boolean failed, boolean blocked, long asOf,
+                 Sub2Usage gateway) {
+        State(List<Bucket> buckets, boolean reading, boolean failed, boolean blocked, long asOf) {
+            this(buckets, reading, failed, blocked, asOf, null);
+        }
+        String channel() { return gateway == null ? "" : gateway.channel(); }
         static State empty() { return new State(List.of(), false, false, false, 0); }
     }
     private final ChatSession.Rpc rpc;
@@ -21,13 +28,21 @@ final class AccountQuota {
     private final Map<String, Bucket> values = new LinkedHashMap<>();
     private final Map<String, Bucket> updates = new LinkedHashMap<>();
     private State state = State.empty();
+    private GatewayReader gatewayReader;
     private long lastRead = -1;
     private int generation;
 
     AccountQuota(ChatSession.Rpc rpc, LongSupplier now) { this.rpc = rpc; this.now = now; }
     State state() { return state; }
 
+    // Each launch creates a new workspace. CLI login notifications must not replace a gateway snapshot.
+    void gateway(String channel, GatewayReader reader) {
+        gatewayReader = reader;
+        state = new State(List.of(), false, false, false, 0, Sub2Usage.empty(channel));
+    }
+
     void clear() {
+        if (gatewayReader != null) return;
         generation++;
         values.clear();
         updates.clear();
@@ -84,6 +99,17 @@ final class AccountQuota {
     void read(boolean force) {
         if (state.reading() || (!force && lastRead >= 0 && now.getAsLong() - lastRead < 60000)) return;
         int request = ++generation;
+        if (gatewayReader != null) {
+            state = new State(List.of(), true, state.failed(), state.blocked(), state.asOf(), state.gateway());
+            gatewayReader.read(result -> {
+                if (request != generation || !state.channel().equals(result.channel())) return;
+                lastRead = now.getAsLong();
+                boolean failed = !result.error().isEmpty();
+                state = new State(List.of(), false, failed, !result.warning().isEmpty(),
+                        failed ? 0 : System.currentTimeMillis(), result);
+            });
+            return;
+        }
         updates.clear();
         state = new State(state.buckets(), true, state.failed(), state.blocked(), state.asOf());
         rpc.call("account/rateLimits/read", object("excludeResetCreditDetails", true), (result, error) -> {
@@ -109,6 +135,7 @@ final class AccountQuota {
     }
 
     void update(JSONObject params) {
+        if (gatewayReader != null) return;
         Bucket entry = parse(params == null ? null : params.optJSONObject("rateLimits"), "codex");
         if (entry == null) return;
         if (state.reading()) updates.put(entry.id(), entry);

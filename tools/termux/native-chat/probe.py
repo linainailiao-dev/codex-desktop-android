@@ -101,8 +101,8 @@ requires_openai_auth = false
 supports_websockets = false
 ''', encoding='utf-8')
         sources = [JAVA/(n + '.java') for n in ('AppServer', 'Protocol', 'Timeline', 'ChatImage', 'ChatSession', 'UserRequest',
-                                               'ProjectCatalog', 'ChatSettings', 'CodexAccount', 'ChatAccess', 'ThreadHistory', 'AccountQuota',
-                                               'ChatWorkspace', 'ChatFiles', 'ProviderProfiles')]
+                                               'ProjectCatalog', 'ChatSettings', 'CodexAccount', 'ChatAccess', 'ThreadHistory', 'AccountQuota', 'Sub2Usage',
+                                               'ChatWorkspace', 'ChatFiles', 'ProviderProfiles', 'TokenUsage')]
         subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', args.json.resolve(), '-d', root,
                         *sources, HERE/'NativeChatProbe.java'], check=True)
         server.calls = []

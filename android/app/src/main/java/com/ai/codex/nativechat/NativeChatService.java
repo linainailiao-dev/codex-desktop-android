@@ -38,6 +38,7 @@ public final class NativeChatService extends Service implements NativeEngine.Out
     private final Local binder = new Local();
     private Listener listener;
     private NativeEngine engine;
+    final TerminalSessions terminals = new TerminalSessions();
     private ChatSession.State state;
     // Saved only in the local service so rotation and task switches never serialize every draft into a Bundle.
     final java.util.Map<String, ChatScreen.Draft> drafts = new java.util.HashMap<>();
@@ -105,28 +106,43 @@ public final class NativeChatService extends Service implements NativeEngine.Out
         if (engine != null && !closing) engine.act(selection, action);
     }
 
+    void batch(long selection, ChatSession.BatchAction action, java.util.List<ChatSession.ThreadInfo> items,
+               ChatSession.BatchReply reply) {
+        if (engine != null && !closing) engine.batch(selection, action, items, reply);
+        else reply.complete(false, "当前连接不可用，请稍后重试");
+    }
+
     void profile(long selection, ProviderProfiles.Action action, ProviderProfiles.Entry item,
-                 ProviderSecrets input, ProviderProfiles.Choice choice, Consumer<String> reply) {
-        if (engine != null && !closing) engine.profile(selection, action, item, input, choice, reply);
+                 ProviderSecrets input, Consumer<String> reply) {
+        if (engine != null && !closing) engine.profile(selection, action, item, input, reply);
         else reply.accept("请重新连接后重试");
     }
 
-    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input,
+    void discoverBps(ProviderProfiles.Entry old, ProviderSecrets input, Consumer<ProviderDiscovery.Result> reply) {
+        if (engine != null && !closing) engine.discoverBps(old, input, reply);
+        else reply.accept(new ProviderDiscovery.Result(java.util.List.of(), "请重新连接后重试"));
+    }
+
+    void discover(ProviderProfiles.Entry old, String endpoint, ProviderSecrets input, boolean manifest,
                   Consumer<ProviderDiscovery.Result> reply) {
-        if (engine != null && !closing) engine.discover(old, endpoint, input, reply);
+        if (engine != null && !closing) engine.discover(old, endpoint, input, manifest, reply);
         else reply.accept(new ProviderDiscovery.Result(java.util.List.of(), "请重新连接后重试"));
     }
 
     void exit() {
         if (closing) return;
         closing = true;
+        terminals.shutdown();
         refresh();
         if (engine == null) ended("");
         else engine.close();
     }
 
-    @Override public void opening() {
-        if (!destroyed && !closing) active = this;
+    @Override public void opening(com.ai.codex.termux.TermuxRuntime runtime) {
+        if (!destroyed && !closing) {
+            active = this;
+            terminals.prepare(this, runtime);
+        }
     }
 
     @Override public void changed(ChatSession.State next) {
@@ -161,6 +177,7 @@ public final class NativeChatService extends Service implements NativeEngine.Out
         if (destroyed) return;
         main.removeCallbacks(releaseIdle);
         if (wake.isHeld()) wake.release();
+        terminals.shutdown();
         engine = null;
         state = null;
         error = reason;
@@ -173,6 +190,7 @@ public final class NativeChatService extends Service implements NativeEngine.Out
 
     @Override public void onDestroy() {
         destroyed = true;
+        terminals.shutdown();
         if (active == this) active = null;
         listener = null;
         main.removeCallbacksAndMessages(null);

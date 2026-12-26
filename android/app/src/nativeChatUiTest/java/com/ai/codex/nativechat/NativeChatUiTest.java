@@ -73,7 +73,7 @@ public class NativeChatUiTest {
                 List.of(new ChatSettings.Provider("openai", "OpenAI")), true, "", false),
                 new CodexAccount.State("", "", "", "", true, true, false, false, null, "", false, AccountQuota.State.empty()),
                 "等待模型响应", "", "", "", false, 0L,
-                prompt == null ? Map.of() : Map.of("a", ChatWorkspace.Task.WAITING), false, ProviderProfiles.State.INITIAL));
+                prompt == null ? Map.of() : Map.of("a", ChatWorkspace.Task.WAITING), false, ProviderProfiles.State.INITIAL, TokenUsage.Context.EMPTY));
         idleMainLooper();
     }
 

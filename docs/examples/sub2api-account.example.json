@@ -1,0 +1,7 @@
+{
+  "name": "我的站点",
+  "base_url": "https://gateway.example.com/v1",
+  "api_key": "YOUR_API_KEY",
+  "models": [{"slug": "your-model-id", "context_window": "200K"}],
+  "bps": false
+}

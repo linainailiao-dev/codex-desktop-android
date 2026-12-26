@@ -109,6 +109,10 @@ class SettingsLayout {
     }
 
     LinearLayout row(LinearLayout parent, String name, String summary, String status, Runnable click) {
+        return row(parent, name, summary, status, click, null);
+    }
+
+    LinearLayout row(LinearLayout parent, String name, String summary, String status, Runnable click, View trailing) {
         var row = item(parent, click);
         var labels = ui.column();
         var title = ui.label(name, 16, ui.ink, true);
@@ -126,7 +130,10 @@ class SettingsLayout {
             ui.pad(tag, 8, 0, 5, 0);
             row.addView(tag);
         }
-        if (click != null) row.addView(chevron(), ui.dp(19), ui.dp(19));
+        if (trailing != null) {
+            ui.pad(row, 16, 8, 6, 8);
+            row.addView(trailing, ui.dp(48), ui.dp(48));
+        } else if (click != null) row.addView(chevron(), ui.dp(19), ui.dp(19));
         return row;
     }
 

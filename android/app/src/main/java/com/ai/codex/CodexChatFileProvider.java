@@ -37,11 +37,21 @@ public final class CodexChatFileProvider extends ContentProvider {
         try (var ignored = open(context, uri)) { return uri; }
     }
 
-    private static ParcelFileDescriptor open(Context context, Uri uri) throws Exception {
-        String path = uri.getPath();
+    /** The browser can filter a name without opening the file or granting access. */
+    public static boolean visible(String path) {
+        try {
+            checkName(path);
+            return true;
+        } catch (IllegalArgumentException | SecurityException denied) {
+            return false;
+        }
+    }
+
+    private static void checkName(String path) {
         DeviceFilePolicy.checkComponents(path);
         String lower = path.toLowerCase(Locale.ROOT);
         if (lower.contains("/android/data/") || lower.contains("/android/obb/")
+                || lower.endsWith("/android/data") || lower.endsWith("/android/obb")
                 || path.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT))
             throw new SecurityException();
         for (String part : lower.split("/")) {
@@ -51,6 +61,11 @@ public final class CodexChatFileProvider extends ContentProvider {
                     || part.endsWith(".pfx") || part.endsWith(".jks") || part.endsWith(".keystore"))
                 throw new SecurityException();
         }
+    }
+
+    private static ParcelFileDescriptor open(Context context, Uri uri) throws Exception {
+        String path = uri.getPath();
+        checkName(path);
         ParcelFileDescriptor input;
         if (path.startsWith(PHONE)) input = CodexDeviceSharedFiles.openInput(SHARED + path.substring(PHONE.length()));
         else if (path.startsWith(PROJECTS))

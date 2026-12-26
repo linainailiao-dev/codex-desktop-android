@@ -27,9 +27,14 @@ final class ChatMarkdown {
     private final ChatStyle ui;
     private final ChatTextActions actions;
 
-    ChatMarkdown(ChatStyle ui, ChatTextActions actions) {
+    private final Runnable beforePreview;
+
+    ChatMarkdown(ChatStyle ui, ChatTextActions actions) { this(ui, actions, () -> { }); }
+
+    ChatMarkdown(ChatStyle ui, ChatTextActions actions, Runnable beforePreview) {
         this.ui = ui;
         this.actions = actions;
+        this.beforePreview = beforePreview;
     }
 
     CharSequence render(String input, boolean styled) {
@@ -97,7 +102,7 @@ final class ChatMarkdown {
                     out.append(label, 1, label.length() - 1);
                     mono(out, begin);
                 } else out.append(label.isBlank() ? url.toString() : label);
-                span(out, begin, new WebLink(url));
+                span(out, begin, new WebLink(url, styled));
             } else {
                 boolean angle = line.charAt(at) == '<';
                 int end = angle ? line.indexOf('>', pos) : bareEnd(line, pos);
@@ -108,7 +113,7 @@ final class ChatMarkdown {
                 if (uri == null) out.append(line, at, pos);
                 else {
                     out.append(url);
-                    span(out, begin, new WebLink(uri));
+                    span(out, begin, new WebLink(uri, styled));
                 }
             }
         }
@@ -151,9 +156,15 @@ final class ChatMarkdown {
 
     private final class WebLink extends ClickableSpan {
         private final Uri uri;
-        WebLink(Uri uri) { this.uri = uri; }
+        private final boolean fromAgent;
+        WebLink(Uri uri, boolean fromAgent) { this.uri = uri; this.fromAgent = fromAgent; }
         @Override public void onClick(View widget) {
             if (ui.activity.isFinishing() || ui.activity.isDestroyed()) return;
+            if (ui.activity instanceof NativeChatActivity host && (fromAgent || BrowserPanel.local(uri))) {
+                beforePreview.run();
+                host.preview(uri);
+                return;
+            }
             try {
                 ui.activity.startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
             } catch (RuntimeException unavailable) { ui.toast("无法打开网页，请检查浏览器或默认应用"); }

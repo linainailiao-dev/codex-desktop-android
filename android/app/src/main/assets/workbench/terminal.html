@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+/*XTERM_STYLE*/
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#13161c}
+#term{position:absolute;inset:5px 6px}
+.xterm-viewport::-webkit-scrollbar{width:3px}
+.xterm-viewport::-webkit-scrollbar-thumb{background:#535968}
+</style></head>
+<body><div id="term"></div>
+<script>/*XTERM_SCRIPT*/
+</script>
+<script>/*FIT_SCRIPT*/
+</script>
+<script>
+'use strict';
+window.addEventListener('message',function init(e) {
+  if (!e.ports.length || e.data !== 'start') return;
+  window.removeEventListener('message',init);
+  const port=e.ports[0], send=s=>port.postMessage(s);
+  const element=document.getElementById('term');
+  const terminal=new Terminal({fontSize:13, lineHeight:1.1, scrollback:2500,
+    fontFamily:'monospace', cursorBlink:true, allowProposedApi:false,
+    theme:{background:'#13161c',foreground:'#e9ecf2',cursor:'#93b3ff',selectionBackground:'#42547a'}});
+  const fit=new FitAddon.FitAddon();
+  terminal.loadAddon(fit);
+  terminal.open(element);
+  terminal.onData(s=>send('i'+s));
+  terminal.onBinary(s=>send('b'+btoa(s)));
+  let number='',previous='',frame;
+  function resize(){
+    if (element.clientHeight<18 || element.clientWidth<50) return;
+    fit.fit();
+    const size=terminal.rows+','+terminal.cols;
+    if (size!==previous) { previous=size; send('s'+size); }
+  }
+  new ResizeObserver(()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(resize)}).observe(element);
+  port.onmessage=({data})=>{
+    if (data==='fit') {previous=''; resize(); return;}
+    if (data==='clear') {terminal.clear(); return;}
+    if (data==='copy') {
+      let s=terminal.getSelection();
+      if (!s) {
+        const buf=terminal.buffer.active,lines=[];
+        for(let i=Math.max(0,buf.length-1000);i<buf.length;i++)lines.push(buf.getLine(i).translateToString(true));
+        s=lines.join('\n').trimEnd();
+      }
+      send('c'+s.slice(-64000)); return;
+    }
+    if (data.startsWith('reset:')) {
+      number=data.slice(6);
+      terminal.write('',()=>{terminal.reset();terminal.clear();});
+      return;
+    }
+    if (data.startsWith('out:')) {
+      const id=number;
+      const bytes=Uint8Array.from(atob(data.slice(4)),c=>c.charCodeAt(0));
+      terminal.write(bytes,()=>send('a'+id));
+    }
+  };
+  port.start();
+  resize();
+});
+</script></body></html>

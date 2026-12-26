@@ -61,6 +61,21 @@ final class Protocol {
                         object("kind", "application", "value", environment)));
     }
 
+    static String effortLabel(String value) {
+        return switch (value) {
+            case "none" -> "关闭";
+            case "minimal" -> "最低";
+            case "low" -> "低";
+            case "medium" -> "中";
+            case "high" -> "高";
+            case "xhigh" -> "极高";
+            case "max" -> "最高";
+            case "ultra" -> "Ultra";
+            case "persistent" -> "持续";
+            default -> value;
+        };
+    }
+
     static String description(JSONObject error) {
         String message = str(error, "message");
         if (message.isEmpty()) return "后端未提供详细原因";

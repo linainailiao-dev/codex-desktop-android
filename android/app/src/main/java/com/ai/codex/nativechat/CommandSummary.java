@@ -44,8 +44,10 @@ final class CommandSummary {
         if (rows.size() > 1) title += " · " + rows.size() + " 条命令";
         if (running) title += " · 执行中";
         if (count > 0) title += rows.size() == 1 ? " · 失败" : " · " + count + " 条失败";
-        String detail = "";
-        Timeline.Row result = new Timeline.Row(cardKey(rows.get(0)), Timeline.Kind.TOOL, title, detail, running);
+        ChatFiles edits = ChatFiles.NONE;
+        for (Timeline.Row entry : rows) edits = ChatFiles.merged(entry.files(), edits);
+        Timeline.Row result = new Timeline.Row(cardKey(rows.get(0)), Timeline.Kind.TOOL, title, "", running,
+                List.of(), edits);
         // A command can emit many stdout updates while the summary stays identical.
         card = previous != null && result.equals(previous.card) ? previous.card : result;
     }

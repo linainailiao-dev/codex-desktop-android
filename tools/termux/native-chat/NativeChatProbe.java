@@ -131,7 +131,7 @@ public final class NativeChatProbe implements AutoCloseable {
             first.session.submit("d1", "请回答中文 ✓");
             ChatSession.State state = first.await("first reply", s -> s.ready() && !s.loadingHistory());
             if (!first.sawStream || !"d1".equals(state.acceptedDraft()) || !state.rows().stream()
-                    .map(Timeline.Row::text).toList().equals(List.of("请回答中文 ✓", "你好，原生 Codex！")))
+                    .filter(r -> !r.key().startsWith("usage/")).map(Timeline.Row::text).toList().equals(List.of("请回答中文 ✓", "你好，原生 Codex！")))
                 throw new AssertionError("Wrong streamed transcript " + state.rows());
             id = state.threadId();
             if (state.access().current() != ChatAccess.Mode.READ_ONLY)
@@ -148,7 +148,7 @@ public final class NativeChatProbe implements AutoCloseable {
                 throw new AssertionError("Restart lost project or custom prompt");
             next.session.resume(item);
             state = next.await("resume", ChatSession.State::ready);
-            if (!id.equals(state.threadId()) || state.rows().size() != 2
+            if (!id.equals(state.threadId()) || state.rows().stream().filter(r -> !r.key().startsWith("usage/")).count() != 2
                     || !"你好，原生 Codex！".equals(state.rows().get(1).text()))
                 throw new AssertionError("Wrong resumed transcript " + state.rows());
             System.out.println("PASS  restart, thread/list, thread/resume, thread/turns/list");
