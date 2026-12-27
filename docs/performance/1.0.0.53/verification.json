@@ -1,0 +1,105 @@
+{
+  "release": {
+    "package": "com.ai.ncode",
+    "version": "1.0.0.53",
+    "versionCode": 151,
+    "task": ":app:assembleRelease",
+    "debuggable": false,
+    "nativeFull": true,
+    "bytes": 284244379,
+    "sha256": "84c92cbf37860a3ee934033a29eee25220c5317b0862fb43be5b3ea755a0ebf3",
+    "zipEntries": 922,
+    "runtimeBytes": 230249353,
+    "signingCertificateMatchesBase": true,
+    "alignment16KiB": true,
+    "filesCheckedAgainstStaging": 5451,
+    "resourceTableAndPayloadValidated": true,
+    "installedOrUpgradedOnHost": false
+  },
+  "baseline": {
+    "version": "1.0.0.52",
+    "versionCode": 150,
+    "sha256": "1f6249ee4894c383e8c13f49ea93bcd64e99009b549e4e8f1a7860311288c621"
+  },
+  "tests": {
+    "before": 2432,
+    "after": 2452,
+    "passed": 2439,
+    "added": 20,
+    "unchangedFailures": [
+      "com.ai.codex.LegacyShellProfileTest.migratesAtomicallyButLeavesSymlinksAndHardlinksUntouched",
+      "com.ai.codex.install.GuestAccountProvisionerTest.rejectsHardlinkedDatabaseAndUnknownExistingHome",
+      "com.ai.codex.install.InactiveIntegrationInstallerTest.symlinkParentsAndHardlinkedSourcesAreRefused",
+      "com.ai.codex.install.InactivePreparationJournalTest.refusesChangedRootComponentsChecksumAndUnsafeLinks",
+      "com.ai.codex.install.RootfsTransactionTest.activationLosesCreationRaceWithoutReplacingDestination",
+      "com.ai.codex.install.RootfsTransactionTest.apkSourceUsesPackageSignatureAndKeepsResumableInstallation",
+      "com.ai.codex.install.RootfsTransactionTest.badDigestAndInterruptedDownloadCanResumeSafely",
+      "com.ai.codex.install.RootfsTransactionTest.crashesRecoverAfterReceiptAndBeforeOrAfterPointerPublication",
+      "com.ai.codex.install.RootfsTransactionTest.imagePayloadSubsetKeepsLinksButDoesNotBecomeACompleteRootfs",
+      "com.ai.codex.install.RootfsTransactionTest.journalChecksumAndHardlinkTamperingAreRefused",
+      "com.ai.codex.install.RootfsTransactionTest.preparesWithoutActivatingAndActivatesOnlyAfterValidation",
+      "com.ai.codex.install.RootfsTransactionTest.storageBackendMismatchCannotAdoptPreparedData",
+      "com.ai.codex.install.RootfsTransactionTest.validatorFailurePreservesInactivePreparedRoot"
+    ],
+    "changes": [],
+    "failureReason": "The Android application UID was denied creation of hard links in java.nio.file.Files.createLink. The same test IDs, exception types and first project stack frames failed before the change.",
+    "targetedPassing": 93,
+    "isolatedCliChecks": 11
+  },
+  "checks": {
+    "markdown": {
+      "count": 1000,
+      "sha256": "58e24b387d143015dc6b9ef715c0c07ecc0382be28ddc5ae186aa215108f7eb0"
+    },
+    "syntax": {
+      "count": 184,
+      "sha256": "a0a1fa512a4fcc44486b13a32a976fc458eee70485e43f9ae16c54c06514438a"
+    },
+    "file-locations": {
+      "count": 320,
+      "sha256": "47aaefe43df6b2f440887bc3b167e3029c175c5cf29faa9261638c8d7cbfb19d"
+    },
+    "events": {
+      "count": 100,
+      "sha256": "03712c01995d1819956a1ec2fedd6db85d2737bd0c346691516c3f2311bb08db"
+    }
+  },
+  "deviceRun": {
+    "platform": "Android ART, arm64",
+    "logicalCpu": 3,
+    "javaRelease": 17,
+    "toolchain": "JDK 21 / D8 36.0.0 / min-api 30",
+    "kotlin": "2.2.10",
+    "sora": "0.24.4",
+    "versions": [
+      "52",
+      "53",
+      "kt"
+    ],
+    "orders": 6,
+    "warmupBatches": 10,
+    "recordedBatches": 11,
+    "records": 2640,
+    "pairedProcesses": 2,
+    "warmupPairsPerCasePerProcess": 12,
+    "measuredPairsPerCasePerProcess": 30,
+    "pairedRecords": 720,
+    "backgroundEvents": 321,
+    "backgroundPublicationRequests": {
+      "52": 257,
+      "53": 1
+    },
+    "limitations": [
+      "No full app startup, UI frame time, network throughput or battery measurements.",
+      "ART allocation counter is process-wide and has block granularity.",
+      "The Kotlin comparison replaces two classes only."
+    ]
+  },
+  "sha256": {
+    "art.csv": "e5ba3138c3ece84406ef2ddf8626c039b68a8bb831ca8faf9540307b78ac16ad",
+    "paired.csv": "5b189749fc7114b1c4ca72acc9f79e66d254110b59fa521a049e37779c1e065b",
+    "summary.csv": "64a12bfc75631096a99fcae4bea35ec427c63cd5f57ef5cba1035cd9ed484db7",
+    "kotlin.csv": "c6e4635a0e39fe0a2d7809fdefe9acebc7f2e4e2dc663056104f29e88ea8ee9d",
+    "report.html": "d6cf65a130dbca92c4d0827ab7e3695f87401333d8b09ef4d1fad82f7f8baa77"
+  }
+}

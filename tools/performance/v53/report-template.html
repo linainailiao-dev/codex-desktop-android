@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Codex Native · 1.0.0.53 性能对照</title>
+<style>
+:root{--bg:#f5f6f3;--paper:#fff;--ink:#172723;--soft:#50635e;--line:#dde4e1;--green:#096955;--tint:#e6f5ec;--old:#8b9d9a;--blue:#385387;--plot:#edf1ef;--bar:#0c886c;--spot:#c9ebdf}
+@media(prefers-color-scheme:dark){:root{--bg:#101716;--paper:#1b2523;--ink:#eef5f3;--soft:#aec1bb;--line:#32443f;--green:#73dfbd;--tint:#173f32;--old:#82948e;--blue:#a9bff5;--plot:#2a3935;--bar:#4bc59d;--spot:#305f53}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.62 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:930px;margin:auto;padding:30px clamp(14px,4vw,36px) calc(42px + env(safe-area-inset-bottom))}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,5vw,39px);letter-spacing:-.03em;line-height:1.28;margin:18px 0 12px}
+h2{font-size:21px;margin-bottom:7px;line-height:1.45}h3{font-size:16px}small,.note{color:var(--soft);font-size:13px}
+header{margin-bottom:23px}.top,.rowhead,.key,.foot,.bar{display:flex;align-items:center;gap:10px}.top,.rowhead,.foot{justify-content:space-between}
+.top{border-bottom:1px solid var(--line);padding-bottom:14px;font-size:13px;color:var(--soft)}.name{font-weight:720;letter-spacing:.04em;color:var(--ink)}.logo{display:inline-grid;place-items:center;background:var(--green);color:var(--paper);border-radius:7px;width:25px;height:25px;margin-right:7px;font:700 15px monospace}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0 25px}.kpi,.panel,details{border:1px solid var(--line);background:var(--paper);border-radius:17px;padding:20px}
+.kpi strong{display:block;color:var(--green);font-size:clamp(23px,3.8vw,34px);letter-spacing:-.04em;margin:6px 0;line-height:1.25}
+.kpi p{font-size:14px}.panel{margin-top:14px}section{margin-top:32px}.note{margin:7px 0}.tip{background:var(--tint);color:var(--green);padding:13px 16px;border-radius:12px;margin-top:13px;font-weight:570;font-size:14px}
+.lang{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:13px}.lang article{padding:15px 17px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}.delta{color:var(--blue);font-weight:730;font-size:18px}
+.axis{position:relative;height:12px;background:var(--plot);border-radius:10px;margin:20px 0 6px}.axis:before{content:"";position:absolute;left:50%;top:-5px;bottom:-5px;border-left:1px solid var(--soft)}
+.spread{position:absolute;height:100%;border-radius:8px;background:var(--spot)}.dot{position:absolute;top:50%;margin:-6px 0 0 -6px;width:12px;height:12px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 2px var(--paper)}
+.foot{font-size:12px;color:var(--soft);flex-wrap:wrap}.pair{margin:12px 0 4px;display:grid;grid-template-columns:1fr 1fr;gap:7px}.pair p{font-size:13px;color:var(--soft)}.pair b{display:block;font-size:16px;color:var(--ink)}
+.segment{display:flex;padding:4px;gap:4px;background:var(--plot);border-radius:12px;margin-top:13px}
+.segment label{cursor:pointer;text-align:center;padding:9px 4px;flex:1;border-radius:9px;font-size:14px;font-weight:630;color:var(--soft)}
+input[type=radio]{position:absolute;width:1px;height:1px;opacity:0}
+#cpu:checked~.segment [for=cpu],#wall:checked~.segment [for=wall],#memory:checked~.segment [for=memory]{background:var(--paper);color:var(--green);box-shadow:0 1px 4px #0001}
+#cpu:focus-visible~.segment [for=cpu],#wall:focus-visible~.segment [for=wall],#memory:focus-visible~.segment [for=memory]{outline:2px solid var(--green)}
+.metric{display:none}#cpu:checked~.metric.cpu,#wall:checked~.metric.wall,#memory:checked~.metric.memory{display:block}
+.group{font-size:13px;letter-spacing:.06em;color:var(--green);font-weight:670;margin:20px 0 0}.group+.panel{margin-top:7px}
+.measurement+ .measurement{border-top:1px solid var(--line);margin-top:19px;padding-top:18px}.rowhead b{font-size:17px;white-space:nowrap;color:var(--green)}.rowhead b.quiet{color:var(--soft);font-size:14px}.bars{margin-top:12px}
+.bar{font-size:13px;color:var(--soft);gap:9px}.bar+ .bar{margin-top:6px;color:var(--ink)}.track{height:8px;background:var(--plot);flex:1;border-radius:10px;overflow:hidden}.fill{height:100%;background:var(--old);border-radius:10px}.bar+.bar .fill{background:var(--bar)}
+.value{min-width:94px;text-align:right}.key{flex-wrap:wrap;color:var(--soft);font-size:13px;margin:16px 0 4px}.swatch{width:10px;height:10px;border-radius:3px;background:var(--old)}.swatch.new{background:var(--bar)}
+details{margin-top:15px;padding:15px 18px}summary{cursor:pointer;font-weight:650}li+li{margin-top:7px}ul{padding-left:1.15em;margin:12px 0}
+footer{color:var(--soft);font-size:12px;border-top:1px solid var(--line);margin-top:28px;padding-top:16px}
+@media(max-width:600px){main{padding-top:18px}.kpis{grid-template-columns:1fr;gap:8px}.kpi{display:grid;grid-template-columns:42% 1fr;align-items:center;padding:14px}.kpi strong{grid-area:1/1/3/2;margin:0;font-size:25px}.kpi small{grid-column:2}.lang{grid-template-columns:1fr;gap:9px}.panel{padding:16px}h2{font-size:19px}.rowhead b{font-size:16px}.bar{gap:7px}.top{font-size:12px}.segment label{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="top"><span class="name"><span class="logo" aria-hidden="true">›_</span>Codex Native</span><span>1.0.0.52 → 1.0.0.53</span></div>
+<h1>换成 Kotlin 会更快吗？</h1>
+<p>在这台手机上，两种语言跑相同算法的差距很小。长回复提速主要来自减少全文复制，文件跳转提速主要来自合并查找与按范围绘制。</p>
+</header>
+<div class="kpis">{{KPI}}</div>
+<section>
+<h2>同一算法，两种语言</h2>
+<p>只替换流式文本和事件读取两个类。每个场景交替跑 60 对，比较相邻两次的 CPU 时间。</p>
+<p class="note">中线为相同用时。圆点是 Kotlin 相对 Java 的配对变化中位数，色带覆盖中间 50% 的结果。每张图使用相同刻度。</p>
+<div class="lang">{{LANG}}</div>
+<p class="tip">{{INTERPRETATION}}</p>
+</section>
+<section>
+<h2>应用优化前后</h2>
+<p>切换指标查看同一负载的耗时和分配量。每个场景单独缩放，条形越短，耗时或分配越少。</p>
+<input id="cpu" name="metric" type="radio" checked><input id="wall" name="metric" type="radio"><input id="memory" name="metric" type="radio">
+<div class="segment" role="group" aria-label="对照指标"><label for="cpu">CPU 时间</label><label for="wall">实际耗时</label><label for="memory">分配量</label></div>
+<div class="key"><span class="swatch"></span>旧版 1.0.0.52<span class="swatch new"></span>新版 1.0.0.53</div>
+{{METRICS}}
+</section>
+<section>
+<h2>后台请求为什么减少了</h2>
+<div class="panel"><div class="rowhead"><h3>发布界面状态的请求</h3><b>257 → 1</b></div>
+<p class="note">同一批 64 条命令共 321 个事件。隐藏窗口收到输出和用量后先更新内部状态，任务结束时发布完整结果。遇到重试恢复或待确认请求时仍会及时通知。</p>
+<p>两版的最终输出和 Token 用量一致，任务结束都保留了一次历史刷新。</p></div>
+</section>
+<details><summary>测试方法与范围</summary>
+<ul>
+<li>同一部 ARM64 手机，Android ART 独立运行，固定在逻辑核 3。主对照跑 {{ROUNDS}} 轮，各轮先预热。同一场景取各轮中位数的中位数。</li>
+<li>每个版本都验证了 1,604 组输出，覆盖 Markdown、语法颜色、文件定位和事件分片。</li>
+<li>聊天数据包含增量合并、消息快照、视图接收的文字及一次全文读取。文件位置查找包含 Sora 文档构建。着色和改动背景分别测量。</li>
+<li>ART 进程级分配统计有粒度限制。低于统计粒度不等于零分配，分配量也不代表常驻内存。</li>
+<li>本报告未测模型响应速度、屏幕帧率、触控延迟或电池实际耗电量。局部提速不能代表整款应用的倍数。</li>
+</ul></details>
+<footer>Codex Native · 本地性能报告 · 本文件可离线查看，无需联网。</footer>
+</main>
+</body>
+</html>

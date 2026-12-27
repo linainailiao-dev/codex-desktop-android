@@ -685,6 +685,60 @@ public class ChatSessionTest {
         assertEquals(now + 15_000L, workspace.nextDeadline(false));
     }
 
+    private String tokenEvent(int output, int limit) throws Exception {
+        JSONObject counts = object("totalTokens", 32 + output, "inputTokens", 32, "outputTokens", output);
+        return object("method", "thread/tokenUsage/updated", "params",
+                event().put("tokenUsage", object("modelContextWindow", limit, "total", counts, "last", counts))).toString();
+    }
+
+    @Test public void hiddenOutputAccumulatesWithoutSnapshotsAndStillPublishesCompletion() throws Exception {
+        running();
+        var workspace = session.workspace;
+        JSONObject message = object("id", "msg", "type", "agentMessage", "text", "");
+        assertFalse(workspace.receive(object("method", "item/started", "params",
+                event().put("item", message)).toString(), false));
+        for (int i = 1; i <= 128; i++) {
+            now += 100;
+            assertFalse(workspace.receive(tokenEvent(i, 200000), false));
+        }
+        assertEquals(now + 20000L, workspace.nextDeadline(false));
+        message.put("text", "后台回复🙂");
+        assertFalse(workspace.receive(object("method", "item/completed", "params",
+                event().put("item", message)).toString(), false));
+        var state = session.state();
+        assertEquals(160, state.usage().total().tokens());
+        assertEquals(200000, state.usage().limit());
+        assertEquals("后台回复🙂", state.rows().get(state.rows().size() - 1).text());
+        assertTrue(workspace.receive(object("method", "turn/completed", "params",
+                object("threadId", "a", "turn", object("id", "b", "status", "completed"))).toString(), false));
+        assertFalse(session.state().working());
+    }
+
+    @Test public void visibleDuplicateCountersAreQuietButWindowChangesAndRetryRecoveryAreDelivered() throws Exception {
+        running();
+        var workspace = session.workspace;
+        assertTrue(workspace.receive(tokenEvent(2, 200000), true));
+        assertFalse(workspace.receive(tokenEvent(2, 200000), true));
+        assertTrue(workspace.receive(tokenEvent(2, 400000), true));
+        assertEquals(400000, session.state().usage().limit());
+        notice("error", event().put("error", object("message", "network timeout")).put("willRetry", true));
+        assertFalse(session.state().retry().isEmpty());
+        assertTrue(workspace.receive(tokenEvent(8, 400000), false));
+        assertTrue(session.state().retry().isEmpty());
+        assertFalse(workspace.receive(tokenEvent(9, 400000), false));
+    }
+
+    @Test public void hiddenApprovalAndResolutionStillNotifyTheService() throws Exception {
+        running();
+        var workspace = session.workspace;
+        assertTrue(workspace.receive(object("method", "item/commandExecution/requestApproval",
+                "id", 12, "params", event()).toString(), false));
+        assertNotNull(session.state().prompt());
+        assertTrue(workspace.receive(object("method", "serverRequest/resolved",
+                "params", event().put("requestId", 12)).toString(), false));
+        assertNull(session.state().prompt());
+    }
+
     @Test public void idleApprovalDoesNotSpinOrMissItsAnswer() throws Exception {
         running();
         ask(31, "item/commandExecution/requestApproval", event());

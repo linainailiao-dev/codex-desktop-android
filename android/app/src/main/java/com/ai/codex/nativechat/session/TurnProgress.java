@@ -50,10 +50,11 @@ public final class TurnProgress {
         return changed;
     }
 
-    public void output(long value) {
-        if (value <= outputTokens) return;
-        if (outputTokens >= 0) activity("收到模型输出统计");
+    public boolean output(long value) {
+        if (value <= outputTokens) return false;
+        boolean changed = outputTokens >= 0 && activity("收到模型输出统计");
         outputTokens = value;
+        return changed;
     }
 
     public void applied(boolean success) { noticeUntil = success ? clock.getAsLong() + 3200 : 0; }

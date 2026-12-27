@@ -1313,13 +1313,20 @@ final class ChatSession {
                     default -> "正在处理";
                 });
                 timeline.liveItem(turn, item, done);
+                // Hidden rows remain worker-owned until resume. Retry status also drives notifications.
+                return visible || retrying;
             }
-            case "model/rerouted" -> usage.model(str(params, "toModel"));
+            case "model/rerouted" -> {
+                usage.model(str(params, "toModel"));
+                return false; // The next usage update publishes the attributed counters.
+            }
             case "thread/tokenUsage/updated" -> {
+                var before = usage.context();
                 JSONObject counters = params.optJSONObject("tokenUsage");
                 usage.update(id, counters, false);
                 JSONObject total = counters == null ? null : counters.optJSONObject("total");
-                progress.output(total == null ? -1 : total.optLong("outputTokens", -1));
+                boolean changed = progress.output(total == null ? -1 : total.optLong("outputTokens", -1));
+                return retrying && progress.retry().isEmpty() || visible && (changed || !before.equals(usage.context()));
             }
             case "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta" -> {
                 String delta = str(params, "delta");
@@ -1339,6 +1346,7 @@ final class ChatSession {
                 String itemId = Timeline.key(turn, str(params, "itemId"));
                 timeline.patch(itemId, array(params, "changes"), false, "");
                 requests.replaceAll(q -> q.updatedPatch(str(params, "itemId"), timeline.patchFor(itemId)));
+                return visible || retrying || !requests.isEmpty();
             }
             case "error" -> {
                 providerIssue = failureReason(params.optJSONObject("error"));

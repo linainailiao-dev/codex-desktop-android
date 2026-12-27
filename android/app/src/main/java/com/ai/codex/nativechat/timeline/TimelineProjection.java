@@ -55,7 +55,7 @@ final class TimelineProjection {
         return visible;
     }
 
-    private static boolean hasBody(Row row) { return row.tool() || !row.text().isEmpty(); }
+    private static boolean hasBody(Row row) { return row.tool() || row.textLength() != 0; }
 
     private static VersionedList<Row> project(Iterable<Row> items, int size) {
         var output = new ArrayList<Row>(size);

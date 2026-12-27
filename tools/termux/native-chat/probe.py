@@ -107,7 +107,7 @@ wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
 ''', encoding='utf-8')
-        sources = [JAVA/(n + '.java') for n in ('transport/AppServer', 'transport/Protocol', 'timeline/Timeline', 'timeline/TimelineProjection', 'collections/VersionedList', 'session/TurnProgress', 'files/ChatImage', 'ChatSession', 'UserRequest',
+        sources = [JAVA/(n + '.java') for n in ('transport/AppServer', 'transport/Protocol', 'timeline/Timeline', 'timeline/StreamingText', 'timeline/TimelineProjection', 'collections/VersionedList', 'session/TurnProgress', 'files/ChatImage', 'ChatSession', 'UserRequest',
                                                'ProjectCatalog', 'ChatSettings', 'CodexAccount', 'ChatAccess', 'ThreadHistory', 'AccountQuota', 'usage/Sub2Usage',
                                                'ChatWorkspace', 'files/ChatFiles', 'provider/ProviderProfiles', 'provider/Model', 'provider/ModelSelections', 'usage/TokenUsage', 'ComposerPrediction')]
         subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', args.json.resolve(), '-d', root,

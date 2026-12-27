@@ -94,13 +94,14 @@ def main():
 
     for relative in REQUIRED:
         require(relative)
-    for name in ("transport/AppServer", "transport/EventLines", "transport/Protocol", "timeline/Timeline", "timeline/TimelineProjection", "timeline/MessageProjection", "collections/VersionedList", "session/TurnProgress", "ChatSession", "UserRequest", "NativeEngine",
+    for name in ("transport/AppServer", "transport/EventLines", "transport/Protocol", "timeline/Timeline", "timeline/StreamingText", "timeline/TimelineProjection", "timeline/MessageProjection", "collections/VersionedList", "session/TurnProgress", "ChatSession", "UserRequest", "NativeEngine",
                  "Workbench", "WorkbenchPanels", "TerminalPanel", "TerminalSessions", "BrowserPanel", "FilePanel", "ProjectBrowser", "files/ViewerSource", "files/ViewerSyntax",
+                 "files/SourcePositions", "files/FragmentSearch", "files/SourceEditor", "files/LineRange",
                  "ChatSidebar", "AgentPanel", "AgentThreads", "SidebarRows", "SidebarSelection", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
                  "SkydivePanel", "skydive/SkydiveEffort", "skydive/SkydiveOptions", "SkydivePermissions", "SkydiveService", "skydive/SkydivePeer", "skydive/FrameLuma", "skydive/SkydiveLink", "skydive/SkydiveCommands",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
                  "NetworkNotice", "files/ChatImage", "ChatImageStrip", "files/ViewedImages", "timeline/CommandSummary",
-                 "ShellPanel", "ShellSyntax", "files/CommandFiles", "CommandTracker", "ComposerPrediction", "ComposerHint", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
+                 "ShellPanel", "ShellSyntax", "files/CommandFiles", "CommandTracker", "ComposerPrediction", "ComposerHint", "ChatTextActions", "ChatMarkdown", "markdown/MarkdownRenderer", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
                  "ThreadHistory", "ThreadActions", "ChatWorkspace", "files/ChatFiles", "ChatFileCards",
                  "provider/BpsGrant", "BpsEditor", "provider/BpsClient", "provider/BpsRequest", "provider/BpsStream", "provider/BpsBridge", "provider/BpsTools",
                  "provider/ProviderProfiles", "provider/Model", "provider/ModelSelections", "provider/ProviderStore", "provider/ProviderRuntime", "ProviderEditor", "provider/ProviderSecrets",

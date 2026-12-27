@@ -33,6 +33,7 @@ import java.util.List;
 
 /** Recycle visible rows. Append plain streaming text and format only the final message. */
 final class MessageList extends ListView {
+    private static final int PREVIEW_LIMIT = 24000;
     private final ChatStyle ui;
     private java.util.function.Consumer<Timeline.Row> onAgent;
     private String assistant = "Codex";
@@ -320,7 +321,7 @@ final class MessageList extends ListView {
                     menu.getMenu().add("复制全部命令和输出").setOnMenuItemClickListener(item -> {
                         StringBuilder text = new StringBuilder();
                         for (var entry : group.commands) {
-                            if (text.length() + entry.text().length() > 240000) {
+                            if (text.length() + entry.textLength() > 240000) {
                                 ui.toast("输出过长，请逐条复制");
                                 return true;
                             }
@@ -466,19 +467,13 @@ final class MessageList extends ListView {
             boolean tool = row.tool();
             boolean user = row.kind() == Timeline.Kind.USER;
             boolean note = row.kind() == Timeline.Kind.NOTICE;
-            if (bound != null && bound.key().equals(row.key()) && bound.kind() == row.kind()
-                    && row.streaming() && bound.streaming() && !tool && !user && !images
-                    && row.text().length() > 24000 && bound.text().length() > 24000
-                    && row.text().regionMatches(0, bound.text(), 0, 24000)) {
-                // The visible preview is unchanged. A tap must still open the latest full text.
-                bound = row;
-                return;
-            }
-            if (bound != null && bound.key().equals(row.key()) && row.streaming() && bound.streaming()
-                    && !tool && !user && !images && row.text().length() <= 24000 && row.text().startsWith(bound.text())) {
-                body.append(row.text(), bound.text().length(), row.text().length());
-                bound = row;
-                return;
+            if (bound != null && row.streaming() && bound.streaming() && !tool && !user && !images) {
+                String suffix = row.appendAfter(bound, PREVIEW_LIMIT);
+                if (suffix != null) {
+                    if (!suffix.isEmpty()) body.append(suffix);
+                    bound = row; // Expansion and copy must still see the latest snapshot.
+                    return;
+                }
             }
             bound = row;
             setGravity(user ? Gravity.END : note ? Gravity.CENTER_HORIZONTAL : Gravity.START);
@@ -507,10 +502,11 @@ final class MessageList extends ListView {
             ui.pad(body, user ? 14 : 0, user ? 9 : 0, user ? 14 : 0, user ? 9 : 0);
             body.setTextColor(note ? ui.muted : ui.ink);
             body.setTextSize(note ? 13 : 16);
-            String text = row.files().paths().isEmpty() ? row.text() : row.files().body();
-            if (!row.streaming() && text.isEmpty()) body.setVisibility(GONE);
-            String visible = Protocol.limit(text, 24000);
-            boolean truncated = text.length() > 24000;
+            boolean raw = row.files().paths().isEmpty();
+            int length = raw ? row.textLength() : row.files().body().length();
+            if (!row.streaming() && length == 0) body.setVisibility(GONE);
+            String visible = raw ? row.preview(PREVIEW_LIMIT) : Protocol.limit(row.files().body(), PREVIEW_LIMIT);
+            boolean truncated = length > PREVIEW_LIMIT;
             if (truncated) visible += "\n\n轻点查看全文";
             body.setOnClickListener(truncated ? v -> inspect(bound, true) : null);
             if (row.streaming()) body.setText(visible, TextView.BufferType.EDITABLE);
@@ -519,7 +515,7 @@ final class MessageList extends ListView {
     }
 
     private static String preview(Timeline.Row row) {
-        String shortText = Protocol.limit(row.text(), 70);
+        String shortText = row.preview(70);
         int end = shortText.indexOf('\n');
         if (end >= 0) shortText = shortText.substring(0, end);
         return shortText.isEmpty() ? "" : "   " + shortText;

@@ -16,13 +16,40 @@ import org.json.JSONObject;
 /** Live items and paged history have the same identity and presentation. */
 public final class Timeline {
     public enum Kind { USER, ASSISTANT, PLAN, TOOL, WEB, SUBTASK, NOTICE, IMAGES }
-    public record Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
+    public record Row(String key, Kind kind, String title, CharSequence content, boolean streaming, List<ChatImage> images,
                ChatFiles files, List<String> agentIds, List<Site> sites, int commandEnd) {
+        public Row {
+            if (!(content instanceof String) && !(content instanceof StreamingText.Snapshot))
+                content = content.toString();
+        }
+
+        /** Full text is needed for a completed message, expansion, copy or inspection. */
+        public String text() { return content.toString(); }
+        public int textLength() { return content.length(); }
+
+        public String preview(int max) {
+            if (textLength() <= max) return text();
+            if (max > 0 && Character.isHighSurrogate(content.charAt(max - 1))) max--;
+            return content.subSequence(0, max).toString() + "…";
+        }
+
+        /** Null requires a rebind, empty means that the visible text did not change. */
+        public String appendAfter(Row old, int limit) {
+            if (old == null || !key.equals(old.key) || kind != old.kind) return null;
+            int from = old.textLength(), to = textLength();
+            if (from > limit || to > limit) {
+                if (from <= limit || to <= limit) return null;
+                return StreamingText.samePrefix(content, old.content, limit) ? "" : null;
+            }
+            if (!StreamingText.samePrefix(content, old.content, from)) return null;
+            return from == to ? "" : content.subSequence(from, to).toString();
+        }
+
         public Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
             ChatFiles files, List<String> agentIds, List<Site> sites) {
             this(key, kind, title, text, streaming, images, files, agentIds, sites, 0);
         }
-        public Row withText(String value, boolean live) {
+        Row withText(CharSequence value, boolean live) {
             return new Row(key, kind, title, value, live, images, files, agentIds, sites, commandEnd);
         }
         public Row(String key, Kind kind, String title, String text, boolean streaming, List<ChatImage> images,
@@ -132,8 +159,8 @@ public final class Timeline {
 
     private static final int CHAT_LIMIT = 128 * 1024;
     private static final int TOOL_LIMIT = 16 * 1024;
-    private final LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
-    private final LinkedHashMap<String, StringBuilder> buffers = new LinkedHashMap<>();
+    private LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
+    private final LinkedHashMap<String, StreamingText> buffers = new LinkedHashMap<>();
     private final LinkedHashMap<String, String> patches = new LinkedHashMap<>();
     private final LinkedHashMap<String, ChatFiles> pendingFiles = new LinkedHashMap<>();
     private final TimelineProjection projection = new TimelineProjection();
@@ -168,8 +195,8 @@ public final class Timeline {
         for (var entry : buffers.entrySet()) {
             Row old = rows.get(entry.getKey());
             if (old == null || !old.streaming()) continue;
-            if (old.text().length() != entry.getValue().length())
-                rows.put(old.key(), old.withText(entry.getValue().toString(), true));
+            if (old.textLength() != entry.getValue().length())
+                rows.put(old.key(), old.withText(entry.getValue().snapshot(), true));
         }
     }
 
@@ -210,8 +237,7 @@ public final class Timeline {
                 earlier.usage(str(turn, "id"), summaries.getOrDefault(str(turn, "id"), ""));
         }
         earlier.rows.putAll(rows);
-        rows.clear();
-        rows.putAll(earlier.rows);
+        rows = earlier.rows;
         projection.invalidate();
     }
 
@@ -252,9 +278,13 @@ public final class Timeline {
             row = new Row(id, kind, kind == Kind.PLAN ? "计划" : "", "", true);
             put(row);
         }
-        String original = row.text();
-        StringBuilder text = buffers.computeIfAbsent(id, key -> new StringBuilder(original));
-        int remaining = (kind == Kind.TOOL ? TOOL_LIMIT : CHAT_LIMIT) - text.length();
+        int max = kind == Kind.TOOL ? TOOL_LIMIT : CHAT_LIMIT;
+        StreamingText text = buffers.get(id);
+        if (text == null) {
+            text = new StreamingText(row.text(), max);
+            buffers.put(id, text);
+        }
+        int remaining = max - text.length();
         if (remaining < 0) return false;
         text.append(limit(delta, remaining));
         projection.changing(id, row);
@@ -358,7 +388,7 @@ public final class Timeline {
         if (moderation != null && !"show".equals(str(moderation.optJSONObject("display"), "mode"))) return false;
         Row old = rows.get(id);
         if (old != null && (!old.streaming() || old.kind() != Kind.ASSISTANT)) return false;
-        StringBuilder pending = buffers.get(id);
+        StreamingText pending = buffers.get(id);
         String live = pending == null ? old == null ? "" : old.text() : pending.toString();
         if (!value.startsWith(live)) return false;
         item(turnId, item, true);
@@ -505,7 +535,7 @@ public final class Timeline {
                 if (!item.isNull("exitCode")) title += " · 退出码 " + item.optInt("exitCode");
                 String command = str(item, "command");
                 String prefix = command.isEmpty() && old != null && old.commandEnd() > 0
-                        ? old.text().substring(0, old.commandEnd()) : "$ " + command;
+                        ? old.content().subSequence(0, old.commandEnd()).toString() : "$ " + command;
                 if (done && succeeded(item) && prefix.length() >= 2) {
                     files = ChatFiles.changes(array(item, "changes"), cwd, ChatFiles.NONE);
                     if (edits != null) files = ChatFiles.merged(files, edits.links(cwd, id,
@@ -553,7 +583,7 @@ public final class Timeline {
             case "contextCompaction" -> { title = "已整理上下文"; }
             default -> { return; } // Includes private reasoning, raw metadata and credentials.
         }
-        StringBuilder buffer = buffers.get(id);
+        StreamingText buffer = buffers.get(id);
         if (done && buffer != null) {
             if (value.isEmpty() || ("commandExecution".equals(type) && str(item, "aggregatedOutput").isEmpty()))
                 value = buffer.toString();

@@ -142,10 +142,10 @@ final class ShellPanel extends LinearLayout {
         if (next == row) return;
         boolean same = row != null && row.key().equals(next.key());
         cancel();
-        if (!same || row.commandEnd() != next.commandEnd() || !row.text().equals(next.text())) colored = false;
-        if (same && next.text().startsWith(row.text())) {
-            if (next.text().length() > row.text().length())
-                output.append(next.text(), row.text().length(), next.text().length());
+        String suffix = next.appendAfter(row, Integer.MAX_VALUE);
+        if (suffix == null || !suffix.isEmpty() || row.commandEnd() != next.commandEnd()) colored = false;
+        if (suffix != null) {
+            if (!suffix.isEmpty()) output.append(suffix);
         } else {
             if (output.hasFocus()) output.clearFocus();
             output.setText(next.text(), TextView.BufferType.EDITABLE);

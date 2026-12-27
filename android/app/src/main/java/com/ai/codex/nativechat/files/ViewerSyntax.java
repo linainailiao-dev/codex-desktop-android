@@ -6,13 +6,12 @@ import io.github.rosemoe.sora.lang.styling.MappedSpans;
 import io.github.rosemoe.sora.lang.styling.Styles;
 import io.github.rosemoe.sora.text.Content;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
 /** Read-only files need a single background lexing pass. Use Sora spans, never HTML. */
 public final class ViewerSyntax {
-    private static final Set<String> KEYWORDS = new HashSet<>(Arrays.asList((
+    private static final String[][] KEYWORDS = keywords(
             "abstract actual and annotation any as assert async await auto begin bool boolean break byte by case catch "
             + "char class comp const constructor continue data debugger declare default defer def delete do double dyn "
             + "elif else end enum except export extends extern false final finally float fn for foreach from fun "
@@ -21,7 +20,7 @@ public final class ViewerSyntax {
             + "package pass private protected pub public raise readonly record ref require return sealed self set short "
             + "signed sizeof static strictfp string struct super suspend switch synchronized this throw throws trait "
             + "transient true try type typealias typedef typeof undefined union unsigned use using val var void volatile "
-            + "when where while with yield done fi then esac do until select echo alias include macro return").split(" ")));
+            + "when where while with yield done fi then esac do until select echo alias include macro return True False None");
     private static final Set<String> SQL = Set.of(("select distinct update insert delete where alter create table "
             + "database group having by order into values join left inner right outer full as commit on not null desc asc "
             + "primary key index from drop exists constraint limit offset and or like union set case when end").split(" "));
@@ -70,7 +69,7 @@ public final class ViewerSyntax {
             int stop = text.indexOf('\n', from);
             if (stop < 0 || stop > end) stop = end;
             lexer.lineBase = from;
-            lexer.line(0, text.substring(from, stop));
+            lexer.line(0, text, from, stop);
             lexer.span(0, stop - from, TEXT_NORMAL);
             from = stop + 1;
         }
@@ -82,7 +81,8 @@ public final class ViewerSyntax {
         var lexer = new ViewerSyntax(ext, count);
         for (int i = 0; i < count; i++) {
             if (Thread.currentThread().isInterrupted() || lexer.tokens > 180000) return null;
-            lexer.line(i, content.getLineString(i));
+            var line = content.getLine(i);
+            lexer.line(i, line, 0, line.length());
         }
         lexer.spans.determine(count - 1);
         return new Styles(lexer.spans.build());
@@ -111,65 +111,112 @@ public final class ViewerSyntax {
         }
     }
 
-    private void line(int row, String s) {
-        String start = s.stripLeading();
+    // Index the fixed language vocabulary by initial and length. No substrings for identifiers.
+    private static int bucket(char initial, int length) { return (initial * 31 + length) & 255; }
+
+    private static String[][] keywords(String list) {
+        var result = new String[256][];
+        for (String word : list.split(" ")) {
+            int key = bucket(word.charAt(0), word.length());
+            String[] group = result[key];
+            if (group == null) result[key] = new String[] {word};
+            else {
+                result[key] = Arrays.copyOf(group, group.length + 1);
+                result[key][group.length] = word;
+            }
+        }
+        return result;
+    }
+
+    private boolean keyword(CharSequence s, int from, int end) {
+        int size = end - from;
+        String[] group = KEYWORDS[bucket(s.charAt(from), size)];
+        if (group != null) {
+            for (var candidate : group) {
+                if (size == candidate.length() && matches(s, from, end, candidate)) return true;
+            }
+        }
+        return sql && SQL.contains(s.subSequence(from, end).toString().toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean matches(CharSequence text, int offset, int limit, String value) {
+        if (offset + value.length() > limit) return false;
+        for (int i = 0; i < value.length(); i++) {
+            if (text.charAt(offset + i) != value.charAt(i)) return false;
+        }
+        return true;
+    }
+
+    private static int find(CharSequence text, String value, int from, int limit) {
+        int last = limit - value.length();
+        for (int i = from; i <= last; i++) {
+            if (text.charAt(i) == value.charAt(0) && matches(text, i, limit, value)) return i;
+        }
+        return -1;
+    }
+
+    // The document is worker-owned until this pass completes. Read Sora's lines directly.
+    private void line(int row, CharSequence s, int base, int limit) {
         if (diff) {
-            span(row, 0, s.startsWith("+") ? LITERAL : s.startsWith("-") ? ANNOTATION
-                    : s.startsWith("@@") ? KEYWORD : TEXT_NORMAL);
+            span(row, 0, matches(s, base, limit, "+") ? LITERAL : matches(s, base, limit, "-") ? ANNOTATION
+                    : matches(s, base, limit, "@@") ? KEYWORD : TEXT_NORMAL);
             return;
         }
         if (markdown) {
-            if (start.startsWith("\u0060\u0060\u0060") || start.startsWith("~~~")) {
+            int start = skipSpace(s, base, limit);
+            if (matches(s, start, limit, "\u0060\u0060\u0060") || matches(s, start, limit, "~~~")) {
                 fence = !fence;
                 span(row, 0, ANNOTATION);
                 comment = null;
                 return;
             }
             if (!fence) {
-                span(row, 0, start.startsWith("#") ? KEYWORD : start.startsWith(">") ? COMMENT
-                        : start.startsWith("- ") || start.startsWith("* ") ? FUNCTION_NAME : TEXT_NORMAL);
+                span(row, 0, matches(s, start, limit, "#") ? KEYWORD : matches(s, start, limit, ">") ? COMMENT
+                        : matches(s, start, limit, "- ") || matches(s, start, limit, "* ") ? FUNCTION_NAME : TEXT_NORMAL);
                 return;
             }
         }
-        int len = s.length();
-        if (len == 0) span(row, 0, TEXT_NORMAL);
-        for (int i = 0; i < len;) {
+        if (base == limit) span(row, 0, TEXT_NORMAL);
+        for (int i = base; i < limit;) {
             int from = i;
             char ch = s.charAt(i);
             int style = TEXT_NORMAL;
             if (comment != null) {
                 style = comment.startsWith("*") || comment.startsWith("-") ? COMMENT : LITERAL;
-                int close = s.indexOf(comment, i);
-                if (close == -1) i = len;
+                int close = find(s, comment, i, limit);
+                if (close == -1) i = limit;
                 else { i = close + comment.length(); comment = null; }
-            } else if ((ch == '#' && hash) || (sql && s.startsWith("--", i))
-                    || (!hash && !tag && s.startsWith("//", i))) {
+            } else if (ch == ' ' || ch == '\t') {
+                i = skipSpace(s, i + 1, limit);
+            } else if ((ch == '#' && hash) || (sql && ch == '-' && matches(s, i, limit, "--"))
+                    || (ch == '/' && !hash && !tag && matches(s, i, limit, "//"))) {
                 style = COMMENT;
-                i = len;
-            } else if (s.startsWith("/*", i) || (tags && s.startsWith("<!--", i))
-                    || (python && (s.startsWith("\"\"\"", i) || s.startsWith("'''", i)))) {
+                i = limit;
+            } else if ((ch == '/' && matches(s, i, limit, "/*")) || (tags && ch == '<' && matches(s, i, limit, "<!--"))
+                    || (python && (ch == '"' || ch == '\'') && i + 2 < limit
+                    && s.charAt(i + 1) == ch && s.charAt(i + 2) == ch)) {
                 boolean triple = ch == '"' || ch == '\'';
                 style = triple ? LITERAL : COMMENT;
-                String end = ch == '<' ? "-->" : triple ? s.substring(i, i + 3) : "*/";
-                int close = s.indexOf(end, i + (ch == '<' ? 4 : end.length()));
-                if (close < 0) { comment = end; i = len; }
+                String end = ch == '<' ? "-->" : triple ? String.valueOf(ch).repeat(3) : "*/";
+                int close = find(s, end, i + (ch == '<' ? 4 : end.length()), limit);
+                if (close < 0) { comment = end; i = limit; }
                 else i = close + end.length();
             } else if (ch == '"' || ch == '\'' || ch == '\u0060') {
                 i++;
-                while (i < len) {
+                while (i < limit) {
                     char c = s.charAt(i++);
-                    if (c == '\\' && i < len) i++;
+                    if (c == '\\' && i < limit) i++;
                     else if (c == ch) break;
                 }
-                int after = skipSpace(s, i);
-                style = after < len && s.charAt(after) == ':' ? ATTRIBUTE_NAME : LITERAL;
-            } else if (tags && ch == '<' && i + 1 < len &&
+                int after = skipSpace(s, i, limit);
+                style = after < limit && s.charAt(after) == ':' ? ATTRIBUTE_NAME : LITERAL;
+            } else if (tags && ch == '<' && i + 1 < limit &&
                     (Character.isLetter(s.charAt(i+1)) || "/!?".indexOf(s.charAt(i+1)) >= 0)) {
                 tag = true;
                 style = HTML_TAG;
                 i++;
                 if ("/!?".indexOf(s.charAt(i)) >= 0) i++;
-                while (i < len && nameChar(s.charAt(i))) i++;
+                while (i < limit && nameChar(s.charAt(i))) i++;
             } else if (tag && ch == '>') {
                 tag = false;
                 style = HTML_TAG;
@@ -177,31 +224,29 @@ public final class ViewerSyntax {
             } else if (Character.isDigit(ch)) {
                 style = IDENTIFIER_VAR;
                 i++;
-                while (i < len && (Character.isLetterOrDigit(s.charAt(i)) || "._".indexOf(s.charAt(i)) >= 0)) i++;
+                while (i < limit && (Character.isLetterOrDigit(s.charAt(i)) || "._".indexOf(s.charAt(i)) >= 0)) i++;
             } else if (ch == '@' || ch == '$' || Character.isJavaIdentifierStart(ch)) {
                 i++;
-                while (i < len && (tag ? nameChar(s.charAt(i)) : Character.isJavaIdentifierPart(s.charAt(i)))) i++;
-                int next = skipSpace(s, i);
-                char after = next < len ? s.charAt(next) : 0;
-                String word = s.substring(from, i);
+                while (i < limit && (tag ? nameChar(s.charAt(i)) : Character.isJavaIdentifierPart(s.charAt(i)))) i++;
+                int next = skipSpace(s, i, limit);
+                char after = next < limit ? s.charAt(next) : 0;
                 if (tag || config && (after == ':' || after == '=')) style = ATTRIBUTE_NAME;
                 else if (ch == '@' || ch == '$') style = ANNOTATION;
-                else if (KEYWORDS.contains(word) || sql && SQL.contains(word.toLowerCase(Locale.ROOT))
-                        || word.equals("True") || word.equals("False") || word.equals("None")) style = KEYWORD;
+                else if (keyword(s, from, i)) style = KEYWORD;
                 else if (after == '(') style = FUNCTION_NAME;
                 else if (Character.isUpperCase(ch)) style = IDENTIFIER_NAME;
             } else {
                 if ("+-*/%=&|^!?:<>".indexOf(ch) >= 0) style = OPERATOR;
                 i++;
             }
-            span(row, from, style);
+            span(row, from - base, style);
         }
     }
 
     private static boolean nameChar(char c) { return Character.isJavaIdentifierPart(c) || ".:-".indexOf(c) >= 0; }
 
-    private static int skipSpace(String s, int i) {
-        while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+    private static int skipSpace(CharSequence s, int i, int limit) {
+        while (i < limit && Character.isWhitespace(s.charAt(i))) i++;
         return i;
     }
 }

@@ -11,8 +11,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -63,59 +61,13 @@ public record ViewerSource(Content content, Styles styles, List<ChatFiles.Spot> 
             throw new IOException("无法识别文本编码，请使用其他应用查看。");
         }
         if (text.indexOf(0) >= 0) throw new IOException("此文件不是纯文本，请使用其他应用查看。");
-        text = text.replace("\r\n", "\n").replace('\r', '\n');
-        int lines = 1, width = 0;
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) == '\n') { lines++; width = 0; }
-            else width++;
-            if (lines > 120000 || width > 120000)
-                throw new IOException("文件行数或单行过长，请使用其他应用查看。");
-        }
+        if (text.indexOf('\r') >= 0) text = text.replace("\r\n", "\n").replace('\r', '\n');
+        var result = SourcePositions.resolve(text, targets);
+        SourcePositions.checkCancelled();
         var content = new Content(text);
-        var positions = new ArrayList<ChatFiles.Spot>();
-        var wanted = new HashMap<String, List<Integer>>();
-        for (var spot : targets) {
-            if (spot.fragment() || spot.anchor().isEmpty()) continue;
-            int expected = spot.first() + spot.offset();
-            if (spot.first() == 0 || expected > lines || !content.getLineString(expected - 1).strip().equals(spot.anchor()))
-                wanted.put(spot.anchor(), new ArrayList<>());
-        }
-        if (!wanted.isEmpty()) for (int line = 0; line < lines; line++) {
-            var found = wanted.get(content.getLineString(line).strip());
-            if (found != null) found.add(line + 1);
-        }
-        boolean moved = false, missing = false;
-        for (var spot : targets) {
-            int first = spot.first();
-            // An unnumbered replacement only identifies a position if its literal
-            // replacement text occurs exactly once in the current file.
-            if (spot.fragment()) {
-                int index = text.indexOf(spot.anchor());
-                if (index < 0 || text.indexOf(spot.anchor(), index + 1) >= 0) continue;
-                first = 1;
-                for (int n = 0; n < index; n++) if (text.charAt(n) == '\n') first++;
-            }
-            var choices = spot.fragment() ? null : wanted.get(spot.anchor());
-            if (choices != null) {
-                int best = -1, distance = Integer.MAX_VALUE;
-                boolean tie = false;
-                for (int hit : choices) {
-                    int candidate = hit - spot.offset();
-                    if (candidate < 1) continue;
-                    int diff = first == 0 ? 0 : Math.abs(candidate - first);
-                    if (diff < distance) { distance = diff; best = candidate; tie = false; }
-                    else if (diff == distance) tie = true;
-                }
-                if (best < 1 || tie || first == 0 && choices.size() != 1) { missing = true; continue; }
-                moved |= first > 0 && first != best;
-                first = best;
-            }
-            if (first < 1 || first > lines) { missing = true; continue; }
-            int last = Math.min(lines, first + spot.last() - spot.first());
-            var actual = new ChatFiles.Spot(first, Math.max(first, last), "", 0);
-            if (!positions.contains(actual)) positions.add(actual);
-        }
         Styles styles = ViewerSyntax.highlight(content, extension(path));
-        return new ViewerSource(content, styles, List.copyOf(positions), charset.name(), data.length, moved, missing);
+        SourcePositions.checkCancelled();
+        return new ViewerSource(content, styles, result.spots(), charset.name(), data.length,
+                result.moved(), result.missing());
     }
 }

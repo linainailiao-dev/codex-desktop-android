@@ -14,9 +14,14 @@ flowchart LR
     Workspace --> Session[ChatSession]
     Session --> Progress[session.TurnProgress]
     Session --> Timeline[timeline.Timeline]
-    Timeline --> Snapshot[不可变消息快照]
+    Timeline --> Stream[timeline.StreamingText]
+    Stream --> Snapshot[不可变消息快照]
+    Timeline --> Snapshot
     Snapshot --> Projection[timeline.MessageProjection]
     Projection --> View[MessageList 可见行]
+    View --> Markdown[markdown.MarkdownRenderer]
+    View --> File[files.SourcePositions]
+    File --> Source[files.SourceEditor]
     Session --> Usage[usage.TokenUsage]
     Usage --> Store[(usage.UsageStore)]
     Service -->|窗口可见性| Engine
@@ -36,8 +41,9 @@ flowchart LR
 | `nativechat/transport` | 处理本地进程的 UTF-8 帧、通用协议字段和 BPS 事件行 | `NativeTransportTest`、`EventLinesTest` |
 | `nativechat/provider` | 管理供应商目录、账号存储、模型选择、BPS 请求和响应转换 | `ChatSessionTest`、本地 CLI 回归 |
 | `nativechat/session`、`scheduling` | 计算进度标签、静默核对和下次唤醒时间 | `TurnProgressTest`、`DeadlineAlarmTest` |
-| `nativechat/timeline`、`nativechat/collections` | 合并流式事件和分页历史，生成不可变行快照，处理图片和命令组 | `TimelineIncrementalTest` |
-| `nativechat/files`、`picker` | 解析附件和文件位置，读取只读源码，按系统语言排列目录 | `PickerOrderTest`、`DocumentImportTest` |
+| `nativechat/timeline`、`nativechat/collections` | 合并流式事件和分页历史，生成不可变行快照，处理图片和命令组 | `TimelineIncrementalTest`、`StreamingTextTest` |
+| `nativechat/markdown` | 生成完成消息的文本和样式，链接点击和选择手势交给 `ChatMarkdown` | `MarkdownRendererTest`、ART 输出对照 |
+| `nativechat/files`、`picker` | 解析附件和文件位置，读取只读源码，按系统语言排列目录 | `SourcePositionsTest`、`PickerOrderTest`、`DocumentImportTest` |
 | `nativechat/usage` | 区分累计计数与单轮增量，解析历史日志，分批提交数据库事务 | `UsageImportTest` |
 | `nativechat/skydive`、`phone` | 负责实时传输、屏幕状态核对、手势和权限生命周期 | `FrameLumaTest`、`PhoneTaskDeadlineTest` |
 | `nativechat` 中的界面与适配器 | 把用户操作交给服务，并渲染已发布的状态。`WorkbenchPanels` 在打开标签时创建页面 | `NativeChatUiTest`、[真机验收](native-chat.md#真机验收) |
@@ -49,10 +55,19 @@ flowchart LR
 - 折叠命令收到输出时更新可复制的内容，无需重画标题。重新展开仍能获取最新输出。活动回到前台时主动请求最新状态。
 - [ThreadHistory](../android/app/src/main/java/com/ai/codex/nativechat/ThreadHistory.java) 保存会话顺序和索引。只改标题时替换所在页。批量删除仍逐条等待 CLI 确认，被确认删除的 ID 立即从索引移除，下一次发布再整理显示顺序。
 
+- `StreamingText` 的写入端只追加内容。快照持有数组和固定长度，已发布的字符不可修改。相同写入端产生的快照可直接验证前缀，切换会话或替换消息后必须重新核对内容。复制、展开和完成时才按需生成全文。
+- `MarkdownRenderer` 遇到普通文字时复用输入字符串。含排版标记或网址的内容仍检查代码围栏、链接目标和 URL 格式。`ChatMarkdown` 处理点击、长按和文本选择。
+
+### 工作台文件查看
+
+`ViewerSource` 使用附件授权读取文件，保留 4 MiB、行数和行宽限制。`SourcePositions` 在规范化换行后计算行号，按需建立行首索引。带行号的改动优先匹配原位置，发生移动时在命中列表里查找最近位置。距离相同或未编号的片段重复出现时不猜测位置。`FragmentSearch` 在长文件里合并多段字面量搜索，发生哈希碰撞时逐字验证。所有匹配状态随本次读取结束而释放。
+
+`ViewerSyntax` 在后台读取 Sora 文档行，终端输出可直接指定同一个字符串的起止位置。主线程只给 `SourceEditor` 设置一次语法样式。跳转时只更新 `LineRange`，绘制可见行时根据范围决定行背景和行号栏背景。
+
 ### 调度与功耗
 
 - `DeadlineAlarm` 由其串行队列持有。没有待办时撤销回调。RPC、权限变更、停止请求、任务静默核对和前台进度文字分别提供截止时间，取其中最早的一个。
-- 后台仍处理每条事件，审批、失败、重试和完成继续进入服务状态。隐藏会话的普通文本增量不会单独触发界面发布。等待用户确认时保留原有审批语义。
+- 后台仍处理每条事件，审批、失败、重试和完成继续进入服务状态。隐藏会话的普通文本增量、工具输出和用量事件继续计入当前会话，默认不触发界面发布。重试状态清除、待确认操作和任务结束仍通知服务。等待用户确认时保留原有审批语义。
 - 手机操控依据任务到期、状态订阅和无障碍连接变化安排检查。断开连接且已有恢复权限时保留快速检查。缺少自动恢复权限时，额外保留每 30 秒一次的外部授权检查。暂停传输时取消 WebRTC 统计，锁屏和权限核对继续运行。
 - 黑屏探测优先对纹理做小尺寸亮度采样，疑似黑屏时再检查原图。仅探测路径使用缩小图像，视频编码尺寸和坐标换算仍基于用户选择的采集尺寸。
 

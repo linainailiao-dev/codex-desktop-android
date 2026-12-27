@@ -1,0 +1,87 @@
+package com.ai.codex.nativechat.files;
+
+import com.ai.codex.nativechat.timeline.Timeline.Row;
+import com.ai.codex.nativechat.transport.Protocol;
+import io.github.rosemoe.sora.lang.styling.Styles;
+import io.github.rosemoe.sora.lang.styling.color.ConstColor;
+import io.github.rosemoe.sora.lang.styling.line.LineBackground;
+import io.github.rosemoe.sora.lang.styling.line.LineGutterBackground;
+import io.github.rosemoe.sora.lang.styling.line.LineStyles;
+import io.github.rosemoe.sora.text.Content;
+import java.io.IOException;
+import java.util.*;
+
+final class Variant {
+    private static volatile Object published;
+
+    // @old
+    static int markRepeats(int baseline) { return baseline; }
+    static String preview(Row row, int limit) { return Protocol.limit(row.text(), limit); }
+    static void update(StringBuilder view, Row old, Row row, int limit) {
+        if (row.text().length() > limit && old.text().length() > limit
+                && row.text().regionMatches(0, old.text(), 0, limit)) return;
+        if (row.text().length() <= limit && row.text().startsWith(old.text())) {
+            view.append(row.text(), old.text().length(), row.text().length());
+            return;
+        }
+        view.setLength(0);
+        view.append(preview(row, limit));
+    }
+    // @new
+    // Amortize the clock and ART allocation granularity for sub-microsecond calls.
+    static int markRepeats(int baseline) { return 4096; }
+    static String preview(Row row, int limit) { return row.preview(limit); }
+    static void update(StringBuilder view, Row old, Row row, int limit) {
+        String suffix = row.appendAfter(old, limit);
+        if (suffix == null) {
+            view.setLength(0);
+            view.append(preview(row, limit));
+        } else if (!suffix.isEmpty()) view.append(suffix);
+    }
+    // @end
+
+    record Document(Content content, List<ChatFiles.Spot> positions, boolean moved, boolean missing) { }
+
+    static Document locations(String text, List<ChatFiles.Spot> targets) throws IOException {
+        // @old
+        /* PREVIOUS_LOCATOR */
+        // @new
+        var result = SourcePositions.resolve(text, targets);
+        var content = new Content(text);
+        var positions = result.spots();
+        boolean moved = result.moved(), missing = result.missing();
+        // @end
+        return new Document(content, List.copyOf(positions), moved, missing);
+    }
+
+    static long document(String text, List<ChatFiles.Spot> targets) throws IOException {
+        var output = locations(text, targets);
+        if (output.positions().size() != targets.size()) throw new AssertionError("unexpected match count");
+        published = output;
+        return 31L * output.content().getLineCount() + output.positions().hashCode()
+                + (output.moved() ? 1 : 0) + (output.missing() ? 2 : 0);
+    }
+
+    // Compare preparation plus a 40-row range membership pass. Canvas work is excluded.
+    static long mark(int markStart, int markEnd) {
+        // @old
+        var styles = new Styles();
+        /* PREVIOUS_MARK */
+        published = styles;
+        // @new
+        var range = new LineRange(markStart, markEnd);
+        published = range;
+        // @end
+        long sum = 0;
+        for (int i = markStart - 5; i < markStart + 35; i++) {
+            // @old
+            int n = i - markStart + 1;
+            boolean matches = n >= 0 && n < styles.lineStyles.size() && styles.lineStyles.get(n).getLine() == i;
+            // @new
+            boolean matches = range.contains(i);
+            // @end
+            if (matches) sum += i;
+        }
+        return sum;
+    }
+}

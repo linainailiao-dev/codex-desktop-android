@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Codex Native · 1.0.0.53 性能对照</title>
+<style>
+:root{--bg:#f5f6f3;--paper:#fff;--ink:#172723;--soft:#50635e;--line:#dde4e1;--green:#096955;--tint:#e6f5ec;--old:#8b9d9a;--blue:#385387;--plot:#edf1ef;--bar:#0c886c;--spot:#c9ebdf}
+@media(prefers-color-scheme:dark){:root{--bg:#101716;--paper:#1b2523;--ink:#eef5f3;--soft:#aec1bb;--line:#32443f;--green:#73dfbd;--tint:#173f32;--old:#82948e;--blue:#a9bff5;--plot:#2a3935;--bar:#4bc59d;--spot:#305f53}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.62 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:930px;margin:auto;padding:30px clamp(14px,4vw,36px) calc(42px + env(safe-area-inset-bottom))}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,5vw,39px);letter-spacing:-.03em;line-height:1.28;margin:18px 0 12px}
+h2{font-size:21px;margin-bottom:7px;line-height:1.45}h3{font-size:16px}small,.note{color:var(--soft);font-size:13px}
+header{margin-bottom:23px}.top,.rowhead,.key,.foot,.bar{display:flex;align-items:center;gap:10px}.top,.rowhead,.foot{justify-content:space-between}
+.top{border-bottom:1px solid var(--line);padding-bottom:14px;font-size:13px;color:var(--soft)}.name{font-weight:720;letter-spacing:.04em;color:var(--ink)}.logo{display:inline-grid;place-items:center;background:var(--green);color:var(--paper);border-radius:7px;width:25px;height:25px;margin-right:7px;font:700 15px monospace}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0 25px}.kpi,.panel,details{border:1px solid var(--line);background:var(--paper);border-radius:17px;padding:20px}
+.kpi strong{display:block;color:var(--green);font-size:clamp(23px,3.8vw,34px);letter-spacing:-.04em;margin:6px 0;line-height:1.25}
+.kpi p{font-size:14px}.panel{margin-top:14px}section{margin-top:32px}.note{margin:7px 0}.tip{background:var(--tint);color:var(--green);padding:13px 16px;border-radius:12px;margin-top:13px;font-weight:570;font-size:14px}
+.lang{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:13px}.lang article{padding:15px 17px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}.delta{color:var(--blue);font-weight:730;font-size:18px}
+.axis{position:relative;height:12px;background:var(--plot);border-radius:10px;margin:20px 0 6px}.axis:before{content:"";position:absolute;left:50%;top:-5px;bottom:-5px;border-left:1px solid var(--soft)}
+.spread{position:absolute;height:100%;border-radius:8px;background:var(--spot)}.dot{position:absolute;top:50%;margin:-6px 0 0 -6px;width:12px;height:12px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 2px var(--paper)}
+.foot{font-size:12px;color:var(--soft);flex-wrap:wrap}.pair{margin:12px 0 4px;display:grid;grid-template-columns:1fr 1fr;gap:7px}.pair p{font-size:13px;color:var(--soft)}.pair b{display:block;font-size:16px;color:var(--ink)}
+.segment{display:flex;padding:4px;gap:4px;background:var(--plot);border-radius:12px;margin-top:13px}
+.segment label{cursor:pointer;text-align:center;padding:9px 4px;flex:1;border-radius:9px;font-size:14px;font-weight:630;color:var(--soft)}
+input[type=radio]{position:absolute;width:1px;height:1px;opacity:0}
+#cpu:checked~.segment [for=cpu],#wall:checked~.segment [for=wall],#memory:checked~.segment [for=memory]{background:var(--paper);color:var(--green);box-shadow:0 1px 4px #0001}
+#cpu:focus-visible~.segment [for=cpu],#wall:focus-visible~.segment [for=wall],#memory:focus-visible~.segment [for=memory]{outline:2px solid var(--green)}
+.metric{display:none}#cpu:checked~.metric.cpu,#wall:checked~.metric.wall,#memory:checked~.metric.memory{display:block}
+.group{font-size:13px;letter-spacing:.06em;color:var(--green);font-weight:670;margin:20px 0 0}.group+.panel{margin-top:7px}
+.measurement+ .measurement{border-top:1px solid var(--line);margin-top:19px;padding-top:18px}.rowhead b{font-size:17px;white-space:nowrap;color:var(--green)}.rowhead b.quiet{color:var(--soft);font-size:14px}.bars{margin-top:12px}
+.bar{font-size:13px;color:var(--soft);gap:9px}.bar+ .bar{margin-top:6px;color:var(--ink)}.track{height:8px;background:var(--plot);flex:1;border-radius:10px;overflow:hidden}.fill{height:100%;background:var(--old);border-radius:10px}.bar+.bar .fill{background:var(--bar)}
+.value{min-width:94px;text-align:right}.key{flex-wrap:wrap;color:var(--soft);font-size:13px;margin:16px 0 4px}.swatch{width:10px;height:10px;border-radius:3px;background:var(--old)}.swatch.new{background:var(--bar)}
+details{margin-top:15px;padding:15px 18px}summary{cursor:pointer;font-weight:650}li+li{margin-top:7px}ul{padding-left:1.15em;margin:12px 0}
+footer{color:var(--soft);font-size:12px;border-top:1px solid var(--line);margin-top:28px;padding-top:16px}
+@media(max-width:600px){main{padding-top:18px}.kpis{grid-template-columns:1fr;gap:8px}.kpi{display:grid;grid-template-columns:42% 1fr;align-items:center;padding:14px}.kpi strong{grid-area:1/1/3/2;margin:0;font-size:25px}.kpi small{grid-column:2}.lang{grid-template-columns:1fr;gap:9px}.panel{padding:16px}h2{font-size:19px}.rowhead b{font-size:16px}.bar{gap:7px}.top{font-size:12px}.segment label{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="top"><span class="name"><span class="logo" aria-hidden="true">›_</span>Codex Native</span><span>1.0.0.52 → 1.0.0.53</span></div>
+<h1>换成 Kotlin 会更快吗？</h1>
+<p>在这台手机上，两种语言跑相同算法的差距很小。长回复提速主要来自减少全文复制，文件跳转提速主要来自合并查找与按范围绘制。</p>
+</header>
+<div class="kpis"><div class="kpi"><strong>38.1×</strong><p>长回复处理</p><small>192 次增量与一次读全文</small></div><div class="kpi"><strong>9.6×</strong><p>文件定位</p><small>3 万行，48 段替换</small></div><div class="kpi"><strong>257 → 1</strong><p>后台状态发布请求</p><small>64 条命令，321 个事件</small></div></div>
+<section>
+<h2>同一算法，两种语言</h2>
+<p>只替换流式文本和事件读取两个类。每个场景交替跑 60 对，比较相邻两次的 CPU 时间。</p>
+<p class="note">中线为相同用时。圆点是 Kotlin 相对 Java 的配对变化中位数，色带覆盖中间 50% 的结果。每张图使用相同刻度。</p>
+<div class="lang"><article>
+<div class="rowhead"><h3>短回复</h3><span class="delta">+2.09%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:45.88%;width:39.52%"></span>
+<span class="dot" style="left:56.98%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>59.78 µs</b></p>
+<p>Kotlin<b>53.47 µs</b></p></div>
+<small>中间 50%　-1.24% 到 +10.62%</small>
+</article>
+<article>
+<div class="rowhead"><h3>接近预览上限</h3><span class="delta">+0.26%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:40.88%;width:16.04%"></span>
+<span class="dot" style="left:50.88%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>365.25 µs</b></p>
+<p>Kotlin<b>363.83 µs</b></p></div>
+<small>中间 50%　-2.74% 到 +2.08%</small>
+</article>
+<article>
+<div class="rowhead"><h3>长回复</h3><span class="delta">+0.52%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:43.38%;width:22.39%"></span>
+<span class="dot" style="left:51.75%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>709.67 µs</b></p>
+<p>Kotlin<b>720.23 µs</b></p></div>
+<small>中间 50%　-1.99% 到 +4.73%</small>
+</article>
+<article>
+<div class="rowhead"><h3>折叠终端</h3><span class="delta">+1.38%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:46.02%;width:23.68%"></span>
+<span class="dot" style="left:54.61%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>250.18 µs</b></p>
+<p>Kotlin<b>241.76 µs</b></p></div>
+<small>中间 50%　-1.19% 到 +5.91%</small>
+</article>
+<article>
+<div class="rowhead"><h3>展开终端</h3><span class="delta">-0.23%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:37.23%;width:23.98%"></span>
+<span class="dot" style="left:49.25%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>421.50 µs</b></p>
+<p>Kotlin<b>416.43 µs</b></p></div>
+<small>中间 50%　-3.83% 到 +3.36%</small>
+</article>
+<article>
+<div class="rowhead"><h3>读取网络事件</h3><span class="delta">+0.25%</span></div>
+<div class="axis" aria-hidden="true"><span class="spread" style="left:46.67%;width:7.90%"></span>
+<span class="dot" style="left:50.82%"></span></div>
+<div class="foot"><span>−15%</span><span>0</span><span>+15%</span></div>
+<div class="pair"><p>Java<b>913.23 µs</b></p>
+<p>Kotlin<b>912.12 µs</b></p></div>
+<small>中间 50%　-1.00% 到 +1.37%</small>
+</article></div>
+<p class="tip">六项配对中位数的最大差距为 2.09%。有 6 项的中间 50% 样本跨过零点。Java 和 Kotlin 各自的耗时是独立中位数，百分比先按相邻两次求变化，再取中位数。</p>
+</section>
+<section>
+<h2>应用优化前后</h2>
+<p>切换指标查看同一负载的耗时和分配量。每个场景单独缩放，条形越短，耗时或分配越少。</p>
+<input id="cpu" name="metric" type="radio" checked><input id="wall" name="metric" type="radio"><input id="memory" name="metric" type="radio">
+<div class="segment" role="group" aria-label="对照指标"><label for="cpu">CPU 时间</label><label for="wall">实际耗时</label><label for="memory">分配量</label></div>
+<div class="key"><span class="swatch"></span>旧版 1.0.0.52<span class="swatch new"></span>新版 1.0.0.53</div>
+<div class="metric cpu"><p class="note">测试线程处理一次完整负载所用的 CPU 时间，倍率为旧版用时除以新版用时。</p>
+<div class="group">回复与命令输出</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>短回复</h3><b>1.99×</b></div>
+<small>120 字符起点，96 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">560.58 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:50.13995%"></div></div><span class="value">281.07 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>接近预览上限</h3><b>16.32×</b></div>
+<small>19,992 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">12.02 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:6.12885%"></div></div><span class="value">736.78 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长回复</h3><b>38.07×</b></div>
+<small>98,304 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">31.99 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.62667%"></div></div><span class="value">840.39 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>折叠终端</h3><b>7.96×</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">4.24 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:12.56859%"></div></div><span class="value">533.46 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>展开终端</h3><b>10.28×</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">7.83 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:9.73118%"></div></div><span class="value">761.85 µs</span></div></div></article></div>
+<div class="group">后台运行</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>后台完成一轮</h3><b>1.38×</b></div>
+<small>64 条命令，321 个事件</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">5.74 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:72.22045%"></div></div><span class="value">4.15 ms</span></div></div></article></div>
+<div class="group">消息排版</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>纯文字回复</h3><b>26.09×</b></div>
+<small>480 行中文、英文和表情</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">3.23 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:3.83328%"></div></div><span class="value">123.90 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>混合 Markdown</h3><b>1.32×</b></div>
+<small>480 行正文，含标题、代码和链接</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">3.70 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:75.48381%"></div></div><span class="value">2.79 ms</span></div></div></article></div>
+<div class="group">创建文档和定位</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>准备普通文档</h3><b>1.09×</b></div>
+<small>30,000 行，无定位</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">11.36 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:91.71528%"></div></div><span class="value">10.42 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位移动的改动</h3><b>1.73×</b></div>
+<small>30,000 行，96 处重复代码</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">29.70 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:57.75180%"></div></div><span class="value">17.15 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位命令替换</h3><b>9.56×</b></div>
+<small>30,000 行，48 段唯一内容</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">105.74 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:10.45737%"></div></div><span class="value">11.06 ms</span></div></div></article></div>
+<div class="group">生成着色范围</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>源码语法高亮</h3><b>1.59×</b></div>
+<small>6,000 行 Java，基于已创建的 Sora 文档</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">22.05 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:62.92568%"></div></div><span class="value">13.88 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>终端语法高亮</h3><b>1.30×</b></div>
+<small>200 行 Java，生成着色范围</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">408.88 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:76.88760%"></div></div><span class="value">314.38 µs</span></div></div></article></div>
+<div class="group">测量波动参照</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>读取网络事件</h3><b class="quiet">相同代码</b></div>
+<small>1,200 个合成事件，Java 代码未变化</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:98.71383%"></div></div><span class="value">1.03 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">1.04 ms</span></div></div></article></div>
+<details><summary>改动行背景准备 · 局部操作</summary><p class="note">仅准备范围并判断 40 个可见行，不含布局、实际绘制或滚动。极短的操作按批量计时后折算，单次纳秒数只用于了解量级。</p><article class="measurement">
+<div class="rowhead"><h3>短改动背景</h3><b>47.25×</b></div>
+<small>32 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">6.71 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.11635%"></div></div><span class="value">142 ns</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>12,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">2.25 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00445%"></div></div><span class="value">100 ns</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>大段改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>60,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">12.39 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00081%"></div></div><span class="value">101 ns</span></div></div></article></details>
+</div>
+<div class="metric wall"><p class="note">从开始处理到完成的时间，包含线程调度、等待和垃圾回收等波动。</p>
+<div class="group">回复与命令输出</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>短回复</h3><b>2.01×</b></div>
+<small>120 字符起点，96 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">570.89 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:49.66073%"></div></div><span class="value">283.51 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>接近预览上限</h3><b>19.20×</b></div>
+<small>19,992 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">14.46 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:5.20807%"></div></div><span class="value">753.14 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长回复</h3><b>45.44×</b></div>
+<small>98,304 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">38.58 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.20080%"></div></div><span class="value">849.14 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>折叠终端</h3><b>10.79×</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">5.77 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:9.26947%"></div></div><span class="value">534.64 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>展开终端</h3><b>12.52×</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">9.59 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:7.99006%"></div></div><span class="value">766.02 µs</span></div></div></article></div>
+<div class="group">后台运行</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>后台完成一轮</h3><b>1.46×</b></div>
+<small>64 条命令，321 个事件</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">6.40 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:68.35667%"></div></div><span class="value">4.38 ms</span></div></div></article></div>
+<div class="group">消息排版</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>纯文字回复</h3><b>37.43×</b></div>
+<small>480 行中文、英文和表情</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">4.63 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.67166%"></div></div><span class="value">123.63 µs</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>混合 Markdown</h3><b>2.03×</b></div>
+<small>480 行正文，含标题、代码和链接</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">6.07 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:49.24323%"></div></div><span class="value">2.99 ms</span></div></div></article></div>
+<div class="group">创建文档和定位</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>准备普通文档</h3><b>0.89×</b></div>
+<small>30,000 行，无定位</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:88.82201%"></div></div><span class="value">12.64 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">14.23 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位移动的改动</h3><b>1.74×</b></div>
+<small>30,000 行，96 处重复代码</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">29.93 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:57.55984%"></div></div><span class="value">17.23 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位命令替换</h3><b>9.39×</b></div>
+<small>30,000 行，48 段唯一内容</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">106.21 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:10.64504%"></div></div><span class="value">11.31 ms</span></div></div></article></div>
+<div class="group">生成着色范围</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>源码语法高亮</h3><b>1.61×</b></div>
+<small>6,000 行 Java，基于已创建的 Sora 文档</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">22.54 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:62.16678%"></div></div><span class="value">14.01 ms</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>终端语法高亮</h3><b>1.30×</b></div>
+<small>200 行 Java，生成着色范围</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">411.12 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:76.67514%"></div></div><span class="value">315.23 µs</span></div></div></article></div>
+<div class="group">测量波动参照</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>读取网络事件</h3><b class="quiet">相同代码</b></div>
+<small>1,200 个合成事件，Java 代码未变化</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">1.07 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:97.77377%"></div></div><span class="value">1.04 ms</span></div></div></article></div>
+<details><summary>改动行背景准备 · 局部操作</summary><p class="note">仅准备范围并判断 40 个可见行，不含布局、实际绘制或滚动。极短的操作按批量计时后折算，单次纳秒数只用于了解量级。</p><article class="measurement">
+<div class="rowhead"><h3>短改动背景</h3><b>47.50×</b></div>
+<small>32 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">6.75 µs</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.10528%"></div></div><span class="value">142 ns</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>12,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">2.34 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00425%"></div></div><span class="value">100 ns</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>大段改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>60,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">23.26 ms</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00043%"></div></div><span class="value">101 ns</span></div></div></article></details>
+</div>
+<div class="metric memory"><p class="note">每次处理的进程分配量估计，受 ART 分配块粒度影响。正数表示分配量上升。</p>
+<div class="group">回复与命令输出</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>短回复</h3><b class="quiet">-78.7%</b></div>
+<small>120 字符起点，96 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">125.3 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:21.27660%"></div></div><span class="value">26.7 KiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>接近预览上限</h3><b class="quiet">-95.1%</b></div>
+<small>19,992 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">8.38 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:4.85075%"></div></div><span class="value">416.0 KiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长回复</h3><b class="quiet">-96.9%</b></div>
+<small>98,304 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">37.97 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:3.08642%"></div></div><span class="value">1.17 MiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>折叠终端</h3><b class="quiet">-97.2%</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">5.41 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:2.84132%"></div></div><span class="value">157.3 KiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>展开终端</h3><b class="quiet">-94.8%</b></div>
+<small>12,288 字符起点，192 次增量</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">5.50 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:5.18343%"></div></div><span class="value">292.0 KiB</span></div></div></article></div>
+<div class="group">后台运行</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>后台完成一轮</h3><b class="quiet">-14.9%</b></div>
+<small>64 条命令，321 个事件</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">752.0 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:85.10638%"></div></div><span class="value">640.0 KiB</span></div></div></article></div>
+<div class="group">消息排版</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>纯文字回复</h3><b class="quiet">小量分配</b></div>
+<small>480 行中文、英文和表情</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">252.0 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00000%"></div></div><span class="value">低于统计粒度</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>混合 Markdown</h3><b class="quiet">-36.2%</b></div>
+<small>480 行正文，含标题、代码和链接</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">276.0 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:63.76812%"></div></div><span class="value">176.0 KiB</span></div></div></article></div>
+<div class="group">创建文档和定位</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>准备普通文档</h3><b class="quiet">-0.0%</b></div>
+<small>30,000 行，无定位</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">4.38 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:99.98942%"></div></div><span class="value">4.38 MiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位移动的改动</h3><b class="quiet">-42.2%</b></div>
+<small>30,000 行，96 处重复代码</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">8.28 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:57.81130%"></div></div><span class="value">4.79 MiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>定位命令替换</h3><b class="quiet">+0.6%</b></div>
+<small>30,000 行，48 段唯一内容</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:99.43679%"></div></div><span class="value">4.39 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">4.41 MiB</span></div></div></article></div>
+<div class="group">生成着色范围</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>源码语法高亮</h3><b class="quiet">-39.1%</b></div>
+<small>6,000 行 Java，基于已创建的 Sora 文档</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">6.28 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:60.94527%"></div></div><span class="value">3.83 MiB</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>终端语法高亮</h3><b class="quiet">小量分配</b></div>
+<small>200 行 Java，生成着色范围</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">81.0 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00000%"></div></div><span class="value">低于统计粒度</span></div></div></article></div>
+<div class="group">测量波动参照</div><div class="panel"><article class="measurement">
+<div class="rowhead"><h3>读取网络事件</h3><b class="quiet">相同代码</b></div>
+<small>1,200 个合成事件，Java 代码未变化</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">320.0 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:98.75000%"></div></div><span class="value">316.0 KiB</span></div></div></article></div>
+<details><summary>改动行背景准备 · 局部操作</summary><p class="note">仅准备范围并判断 40 个可见行，不含布局、实际绘制或滚动。极短的操作按批量计时后折算，单次纳秒数只用于了解量级。</p><article class="measurement">
+<div class="rowhead"><h3>短改动背景</h3><b class="quiet">-99.8%</b></div>
+<small>32 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">7.8 KiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.20161%"></div></div><span class="value">16 B</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>长改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>12,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">2.63 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00058%"></div></div><span class="value">16 B</span></div></div></article><article class="measurement">
+<div class="rowhead"><h3>大段改动背景</h3><b class="quiet">仅准备数据</b></div>
+<small>60,000 行，额外核对 40 个可见行</small>
+<div class="bars"><div class="bar"><span>旧版</span><div class="track"><div class="fill" style="width:100.00000%"></div></div><span class="value">13.41 MiB</span></div><div class="bar"><span>新版</span><div class="track"><div class="fill" style="width:0.00011%"></div></div><span class="value">16 B</span></div></div></article></details>
+</div>
+</section>
+<section>
+<h2>后台请求为什么减少了</h2>
+<div class="panel"><div class="rowhead"><h3>发布界面状态的请求</h3><b>257 → 1</b></div>
+<p class="note">同一批 64 条命令共 321 个事件。隐藏窗口收到输出和用量后先更新内部状态，任务结束时发布完整结果。遇到重试恢复或待确认请求时仍会及时通知。</p>
+<p>两版的最终输出和 Token 用量一致，任务结束都保留了一次历史刷新。</p></div>
+</section>
+<details><summary>测试方法与范围</summary>
+<ul>
+<li>同一部 ARM64 手机，Android ART 独立运行，固定在逻辑核 3。主对照跑 6 轮，各轮先预热。同一场景取各轮中位数的中位数。</li>
+<li>每个版本都验证了 1,604 组输出，覆盖 Markdown、语法颜色、文件定位和事件分片。</li>
+<li>聊天数据包含增量合并、消息快照、视图接收的文字及一次全文读取。文件位置查找包含 Sora 文档构建。着色和改动背景分别测量。</li>
+<li>ART 进程级分配统计有粒度限制。低于统计粒度不等于零分配，分配量也不代表常驻内存。</li>
+<li>本报告未测模型响应速度、屏幕帧率、触控延迟或电池实际耗电量。局部提速不能代表整款应用的倍数。</li>
+</ul></details>
+<footer>Codex Native · 本地性能报告 · 本文件可离线查看，无需联网。</footer>
+</main>
+</body>
+</html>

@@ -67,8 +67,9 @@ public final class CommandSummary {
         int end = old.commandEnd();
         if (commands.get(commands.size() - 1) != old || !old.streaming() || !next.streaming()
                 || !old.title().equals(next.title()) || !old.files().equals(next.files())
-                || end <= 0 || end != next.commandEnd() || old.text().length() <= end
-                || old.text().charAt(end) != '\n' || !next.text().regionMatches(0, old.text(), 0, end + 1))
+                || end <= 0 || end != next.commandEnd() || old.textLength() <= end
+                || old.content().charAt(end) != '\n'
+                || !StreamingText.samePrefix(next.content(), old.content(), end + 1))
             return null;
         return new CommandSummary(this, next);
     }
@@ -87,7 +88,7 @@ public final class CommandSummary {
     }
 
     private static String firstLine(Timeline.Row row) {
-        String raw = row.text();
+        String raw = row.content().subSequence(0, Math.min(384, row.textLength())).toString();
         int end = raw.indexOf('\n');
         String line = raw.substring(0, Math.min(384, end < 0 ? raw.length() : end));
         Matcher prefix = SHELL.matcher(line);

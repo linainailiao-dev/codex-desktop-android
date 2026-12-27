@@ -1,6 +1,7 @@
 package com.ai.codex.nativechat;
 
 import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.files.SourceEditor;
 import com.ai.codex.nativechat.files.ViewerSource;
 import com.ai.codex.nativechat.files.ViewerSyntax;
 import com.ai.codex.nativechat.timeline.Timeline;
@@ -25,11 +26,6 @@ import com.ai.codex.R;
 import io.github.rosemoe.sora.event.LayoutStateChangeEvent;
 import io.github.rosemoe.sora.event.PublishSearchResultEvent;
 import io.github.rosemoe.sora.lang.styling.Styles;
-import io.github.rosemoe.sora.lang.styling.line.LineStyles;
-import io.github.rosemoe.sora.lang.styling.color.ConstColor;
-import io.github.rosemoe.sora.lang.styling.line.LineBackground;
-import io.github.rosemoe.sora.lang.styling.line.LineGutterBackground;
-import io.github.rosemoe.sora.widget.CodeEditor;
 import io.github.rosemoe.sora.widget.EditorSearcher;
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula;
@@ -64,11 +60,11 @@ final class FilePanel {
     private ChatSession.State state;
     private List<Timeline.Row> displayed;
     private Future<?> read;
-    private CodeEditor editor;
+    private SourceEditor editor;
     private ViewerSource document;
     private String path = "", restoredPath = "", restoredThread = "", problem = "";
     private List<ChatFiles.Spot> targets = List.of();
-    private int revision, selected, pendingLine, restoredLine, markStart, markEnd;
+    private int revision, selected, pendingLine, restoredLine, markStart;
     private boolean active, released, busy, wrap, conversation;
 
     FilePanel(NativeChatActivity host, ChatStyle ui) {
@@ -175,8 +171,8 @@ final class FilePanel {
         showList();
     }
 
-    private CodeEditor createEditor() {
-        var code = new CodeEditor(host);
+    private SourceEditor createEditor() {
+        var code = new SourceEditor(host, ui.dark);
         code.setEditable(false);
         code.setSoftKeyboardEnabled(false);
         code.setUndoEnabled(false);
@@ -310,7 +306,7 @@ final class FilePanel {
         path = file;
         targets = List.copyOf(locations);
         document = null;
-        selected = markStart = markEnd = pendingLine = 0;
+        selected = markStart = pendingLine = 0;
         problem = "";
         render();
         int ticket = revision;
@@ -326,6 +322,7 @@ final class FilePanel {
                     if (editor == null) editor = createEditor();
                     editor.setWordwrap(wrap);
                     editor.setText(source.content(), true, null);
+                    editor.setStyles(source.styles() == null ? new Styles() : source.styles());
                     render();
                     if (!source.spots().isEmpty()) jump(0);
                     else mark(1, 0);
@@ -376,23 +373,8 @@ final class FilePanel {
 
     private void mark(int first, int last) {
         markStart = last > 0 ? first : 0;
-        markEnd = last;
         pendingLine = first;
-        var styles = document.styles() == null ? new Styles() : document.styles();
-        // Already sorted. Avoid quadratic insertion into Sora's line style list for large patches.
-        styles.lineStyles = null;
-        if (markStart > 0) {
-            var highlight = new ConstColor(ui.dark ? 0xff243c5e : 0xffdfeeff);
-            var gutter = new ConstColor(ui.dark ? 0xff365687 : 0xffc4ddff);
-            styles.lineStyles = new ArrayList<>();
-            for (int line = markStart - 1; line < markEnd; line++) {
-                var colors = new LineStyles(line);
-                colors.addStyle(new LineBackground(line, highlight));
-                colors.addStyle(new LineGutterBackground(line, gutter));
-                styles.lineStyles.add(colors);
-            }
-        }
-        editor.setStyles(styles);
+        editor.mark(markStart, last);
         schedulePosition();
     }
 
@@ -517,8 +499,8 @@ final class FilePanel {
         path = problem = "";
         targets = List.of();
         document = null;
-        markStart = markEnd = pendingLine = 0;
-        if (editor != null) { editor.setText(""); editor.setStyles(null); }
+        markStart = pendingLine = 0;
+        if (editor != null) { editor.mark(0, 0); editor.setText(""); editor.setStyles(null); }
         render();
     }
 
