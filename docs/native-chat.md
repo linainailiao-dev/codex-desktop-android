@@ -4,7 +4,7 @@
 
 ## 安装或升级原生完整版
 
-1. 在[发布页](https://github.com/linainailiao-dev/codex-desktop-android/releases/latest)下载以 `arm64-release-native-full.apk` 结尾的原生完整版（约 264 MiB）。需要 Android 11 及以上的 ARM64 手机，建议预留 2 GB 内部存储空间。
+1. 在[发布页](https://github.com/linainailiao-dev/codex-desktop-android/releases/latest)下载以 `arm64-release-native-full.apk` 结尾的原生完整版（约 271 MiB）。需要 Android 11 及以上的 ARM64 手机，建议预留 2 GB 内部存储空间。
 2. 在「文件管理 → 下载」中点 APK 安装。已有同签名旧版时，请等任务完成并保存草稿，选择「更多 → 安全退出」后覆盖安装。无需卸载或清空数据。Release 关闭了调试，需要通过 `run-as` 备份的用户请在升级前完成。
 3. 打开 Codex Native，等待内置环境解压。点「更多 → 模型与供应商」登录或添加渠道并选择模型，再打开左侧栏添加项目。
 
@@ -334,7 +334,7 @@ Skydive 生成路径，客户端把连续坐标合成笔画。收到完整路径
 
 协议解析和历史读取在后台进行。多个会话共用一个本地 app-server 连接，[会话管理器](../android/app/src/main/java/com/ai/codex/nativechat/ChatWorkspace.java)按请求编号匹配回复，按会话编号分发通知和审批。只为前台会话生成消息列表快照。流式文本按约 40 毫秒的间隔合并更新，主线程忙时只保留最新快照。界面复用可见消息行，回复完成后再解析本地附件和基础 Markdown。输入、滚动和显示刷新由 Android 驱动。模型响应时间仍取决于服务商和网络。
 
-应用进入后台后仍会接收任务进度和审批。回到前台时，聊天界面会读取最新内容。终端在工作台收起后保留会话，再次打开时补上输出。各模块的职责和调度方式见[运行架构](architecture.md)，分项测量方法和结果见[性能报告](performance/1.0.0.52/README.md)。
+应用进入后台后仍会接收任务进度和审批。回到前台时，聊天界面会读取最新内容。终端在工作台收起后保留会话，再次打开时补上输出。各模块的职责和调度方式见[运行架构](architecture.md)，分项测量结果见[启动与后台调度](performance/1.0.0.52/README.md)、[长回复和文件查看](performance/1.0.0.53/README.md)及 [Skydive 操作回放](performance/1.0.0.54/README.md)。
 
 ## 真机验收
 
