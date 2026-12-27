@@ -1,0 +1,67 @@
+{
+  "release": {
+    "package": "com.ai.ncode",
+    "version": "1.0.0.54",
+    "versionCode": 152,
+    "task": ":app:assembleRelease",
+    "debuggable": false,
+    "nativeFull": true,
+    "bytes": 284260763,
+    "sha256": "d81af689976f860ef1a11ace7bb4f646230dec13241be5fc3bf3846600537ae8",
+    "zipEntries": 922,
+    "runtimeBytes": 230249353,
+    "signingCertificateMatchesBase": true,
+    "alignment16KiB": true,
+    "filesCheckedAgainstStaging": 5462,
+    "resourceTableAndPayloadValidated": true,
+    "installedOrUpgradedOnHost": false
+  },
+  "baseline": {
+    "version": "1.0.0.53",
+    "versionCode": 151,
+    "sha256": "84c92cbf37860a3ee934033a29eee25220c5317b0862fb43be5b3ea755a0ebf3"
+  },
+  "tests": {
+    "before": 2452,
+    "after": 2478,
+    "passed": 2465,
+    "added": 26,
+    "unchangedFailures": [
+      "com.ai.codex.LegacyShellProfileTest.migratesAtomicallyButLeavesSymlinksAndHardlinksUntouched",
+      "com.ai.codex.install.GuestAccountProvisionerTest.rejectsHardlinkedDatabaseAndUnknownExistingHome",
+      "com.ai.codex.install.InactiveIntegrationInstallerTest.symlinkParentsAndHardlinkedSourcesAreRefused",
+      "com.ai.codex.install.InactivePreparationJournalTest.refusesChangedRootComponentsChecksumAndUnsafeLinks",
+      "com.ai.codex.install.RootfsTransactionTest.activationLosesCreationRaceWithoutReplacingDestination",
+      "com.ai.codex.install.RootfsTransactionTest.apkSourceUsesPackageSignatureAndKeepsResumableInstallation",
+      "com.ai.codex.install.RootfsTransactionTest.badDigestAndInterruptedDownloadCanResumeSafely",
+      "com.ai.codex.install.RootfsTransactionTest.crashesRecoverAfterReceiptAndBeforeOrAfterPointerPublication",
+      "com.ai.codex.install.RootfsTransactionTest.imagePayloadSubsetKeepsLinksButDoesNotBecomeACompleteRootfs",
+      "com.ai.codex.install.RootfsTransactionTest.journalChecksumAndHardlinkTamperingAreRefused",
+      "com.ai.codex.install.RootfsTransactionTest.preparesWithoutActivatingAndActivatesOnlyAfterValidation",
+      "com.ai.codex.install.RootfsTransactionTest.storageBackendMismatchCannotAdoptPreparedData",
+      "com.ai.codex.install.RootfsTransactionTest.validatorFailurePreservesInactivePreparedRoot"
+    ],
+    "changes": [],
+    "reason": "Android denied java.nio.file.Files.createLink, with unchanged test IDs and project frames.",
+    "skydivePassed": 27
+  },
+  "replay": {
+    "scenarios": 16,
+    "runtime": "Android ART, arm64",
+    "api": 37,
+    "kotlin": "2.2.10",
+    "d8": "36.0.0",
+    "syntheticInput": true,
+    "inputInjection": false,
+    "liveWebRTC": false,
+    "clock": "virtual client time",
+    "viewport": [
+      480,
+      1056
+    ]
+  },
+  "sha256": {
+    "skydive.csv": "36e4f4501da9711560d5e0dc967797ad40fa5861ea7431cf3cc75c90b531618a",
+    "report.html": "402e7b9acbc1209f24330bdcc68a9d1f54bd5efb95d2dcfa565d69b1c414d23f"
+  }
+}

@@ -64,7 +64,7 @@
 
 ## 安装与构建说明
 
-[模块与数据流](docs/architecture.md) · [1.0.0.53 性能与语言对照](docs/performance/1.0.0.53/README.md) · [1.0.0.52 性能对照](docs/performance/1.0.0.52/README.md) · [复现实验](tools/performance/README.md)
+[模块与数据流](docs/architecture.md) · [Skydive 动作对照](docs/performance/1.0.0.54/README.md) · [1.0.0.53 性能与语言对照](docs/performance/1.0.0.53/README.md) · [1.0.0.52 性能对照](docs/performance/1.0.0.52/README.md) · [复现实验](tools/performance/README.md)
 
 原生完整版不含桌面客户端和 Linux 镜像。已在本应用中初始化桌面环境的用户升级后仍使用原目录。
 

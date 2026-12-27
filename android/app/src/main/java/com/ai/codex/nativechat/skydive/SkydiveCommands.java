@@ -1,5 +1,6 @@
 package com.ai.codex.nativechat.skydive;
 
+import com.ai.codex.nativechat.skydive.StrokeBatch.Step;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -23,6 +24,7 @@ import static com.ai.codex.nativechat.transport.Protocol.*;
 public final class SkydiveCommands {
     public interface Host {
         long window();
+        void interaction(long window);
         boolean review(String prompt, BooleanSupplier live);
         void send(String event);
         void end(String reason);
@@ -31,7 +33,7 @@ public final class SkydiveCommands {
         void action(String label, String outcome, int count, long millis);
     }
 
-    private record Step(String id, String kind, JSONObject command, long capture, long queued, long batch) {}
+    private final StrokeBatch stroke = new StrokeBatch();
     private final ThreadPoolExecutor actions = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(64), r -> new Thread(r, "live-touch"), new ThreadPoolExecutor.AbortPolicy());
     private final HashSet<String> processed = new HashSet<>();
@@ -48,7 +50,9 @@ public final class SkydiveCommands {
     private volatile long generation, since;
     private volatile boolean closed;
     private long batch, pendingWindow, pendingGeneration;
-    private boolean drawing;
+    private StrokeBatch.Waiting waiting;
+    private final Object delayLock = new Object();
+    private long skipPacket = -1; // Only touched by the serial action worker.
 
     public SkydiveCommands(Host host, SkydiveDevice device, boolean touch, boolean typing) {
         this.host = host;
@@ -66,13 +70,19 @@ public final class SkydiveCommands {
     public void invalidate() {
         since = System.currentTimeMillis();
         generation++;
+        synchronized (delayLock) { delayLock.notifyAll(); }
         device.cancelStroke();
+        stroke.reset();
         flush(); // queued work with the old generation receives a cancellation receipt
+        waiting = null;
     }
     public void close() {
         closed = true;
         main.removeCallbacks(finishStroke);
         pending.clear();
+        waiting = null;
+        stroke.reset();
+        device.cancelStroke();
         generation++;
         actions.shutdownNow();
     }
@@ -83,6 +93,8 @@ public final class SkydiveCommands {
 
     /** Try an exact leading app name locally. Never type a search term or upload the app inventory. */
     public void openRequested(String task, BiConsumer<String,String> ready) {
+        flush();
+        waiting = null;
         long window = host.window();
         BooleanSupplier valid = live(generation, window);
         if (!touch || !valid.getAsBoolean()) { ready.accept("", null); return; }
@@ -129,41 +141,59 @@ public final class SkydiveCommands {
                 invalidate();
             }
             long screen = host.window();
-            if (!pending.isEmpty() && (screen != pendingWindow || pendingGeneration != generation ||
-                    pending.size() >= 384)) flush();
+            if (screen != pendingWindow || pendingGeneration != generation) {
+                if (!pending.isEmpty()) flush();
+                stroke.reset();
+            } else if (pending.size() >= StrokeBatch.MAX_STEPS) flush();
             if (pending.isEmpty()) { pendingWindow = screen; pendingGeneration = generation; }
             long capture = item.isNull("input_video_capture_ntp_ms") ? 0 : item.optLong("input_video_capture_ntp_ms", -1);
-            pending.add(new Step(id, kind, cmd, capture, now, packet));
-            drawing = kind.equals("drag") || drawing && kind.equals("move");
+            var step = new Step(id, kind, cmd, capture, now, packet);
+            pending.add(step);
+            stroke.append(step);
         }
         if (pending.isEmpty()) return;
         main.removeCallbacks(finishStroke);
-        // A stroke often straddles several data-channel packets. Never wait indefinitely
-        // for release, since some senders wait for an acknowledgement before continuing.
-        long left = 210 - (now - pending.get(0).queued);
-        if (drawing && left > 0) main.postDelayed(finishStroke, Math.min(left, 85));
+        long left = stroke.remaining(SystemClock.elapsedRealtime());
+        if (left > 0) main.postDelayed(finishStroke, left);
         else flush();
     }
 
     private void flush() {
         main.removeCallbacks(finishStroke);
-        drawing = false;
+        stroke.published();
         if (pending.isEmpty() || closed) return;
-        List<Step> items = new ArrayList<>(pending);
-        pending.clear();
         long ticket = pendingGeneration, screen = pendingWindow;
-        try { actions.execute(() -> run(items, ticket, screen)); }
+        if (waiting != null && waiting.append(pending, ticket, screen)) {
+            pending.clear();
+            return;
+        }
+        var next = new StrokeBatch.Waiting(pending, ticket, screen);
+        waiting = next;
+        pending.clear();
+        try { actions.execute(() -> run(next.take(), ticket, screen)); }
         catch (RejectedExecutionException full) {
+            waiting = null;
             if (!closed) {
-                acknowledge(items, "queue_full");
+                acknowledge(next.take(), "queue_full");
                 host.report("动作过密，已跳过新批次");
             }
         }
     }
 
+    private void pause(long ms, long ticket) throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + Math.min(3000, Math.max(0, ms));
+        synchronized (delayLock) {
+            while (!closed && ticket == generation) {
+                long left = deadline - SystemClock.elapsedRealtime();
+                if (left <= 0) return;
+                delayLock.wait(left);
+            }
+        }
+    }
+
     private boolean current(Step item) {
-        if (SystemClock.elapsedRealtime() - item.queued > 12000) return false;
-        long capture = item.capture;
+        if (SystemClock.elapsedRealtime() - item.queued() > 12000) return false;
+        long capture = item.capture();
         if (capture == 0) return true;
         if (capture >= 3_000_000_000_000L) capture -= 2_208_988_800_000L;
         long now = System.currentTimeMillis();
@@ -208,7 +238,7 @@ public final class SkydiveCommands {
     private void acknowledge(List<Step> items, String error) {
         if (closed || items.isEmpty()) return;
         JSONArray results = new JSONArray();
-        for (var item : items) results.put(object("command_id", item.id, "timestamp", (double) System.currentTimeMillis(),
+        for (var item : items) results.put(object("command_id", item.id(), "timestamp", (double) System.currentTimeMillis(),
                 "status", error == null ? "succeeded" : "failed", "code", error));
         host.send(object("type", "computer.command.results", "event_id", UUID.randomUUID().toString(),
                 "results", results).toString());
@@ -216,26 +246,16 @@ public final class SkydiveCommands {
 
     private void run(List<Step> items, long ticket, long screen) {
         BooleanSupplier live = live(ticket, screen);
-        long skipPacket = -1;
         for (int i = 0; i < items.size() && !closed;) {
             var step = items.get(i);
-            String kind = step.kind;
-            JSONObject cmd = step.command;
+            String kind = step.kind();
+            JSONObject cmd = step.command();
             int end = i + 1;
-            if (kind.equals("drag")) {
-                var parts = new JSONArray().put(cmd);
-                while (end < items.size()) {
-                    var next = items.get(end);
-                    if (!next.kind.equals("drag") && !next.kind.equals("move")) break;
-                    // Separate explicit starts and full paths always mean separate strokes.
-                    if (next.command.has("from") || next.command.has("start") || next.command.has("path") ||
-                            next.command.has("points")) break;
-                    parts.put(next.command);
-                    end++;
-                }
-                boolean more = end == items.size() && !cmd.has("to") && !cmd.has("end") &&
-                        !cmd.has("path") && !cmd.has("points");
-                cmd = object("segments", parts, "continueStroke", more);
+            if (kind.equals("drag") || kind.equals("move") && device.continuesStroke(screen)) {
+                end = StrokeBatch.end(items, i);
+                var parts = new JSONArray();
+                for (int j = i; j < end; j++) parts.put(items.get(j).command());
+                cmd = object("segments", parts, "continueStroke", StrokeBatch.keepDown(items, end));
             }
             List<Step> group = items.subList(i, end);
             i = end;
@@ -244,10 +264,10 @@ public final class SkydiveCommands {
             try {
                 if (kind.equals("hangup")) { acknowledge(group, null); host.end("Skydive 服务端请求结束本次会话。"); return; }
                 else if (kind.equals("confirm.cancel") || kind.equals("stop") || kind.equals("wait")) error = null;
-                else if (step.batch == skipPacket || !live.getAsBoolean()) error = "cancelled";
+                else if (step.batch() == skipPacket || !live.getAsBoolean()) error = "cancelled";
                 else if (!group.stream().allMatch(this::current)) error = "stale_frame";
                 else if (kind.equals("sleep")) {
-                    Thread.sleep(Math.min(3000, Math.max(0, cmd.optLong("ms", 0))));
+                    pause(cmd.optLong("ms", 0), ticket);
                     error = live.getAsBoolean() ? null : "cancelled";
                 } else if (!touch) error = "view_only";
                 else if (kind.equals("confirm"))
@@ -258,7 +278,12 @@ public final class SkydiveCommands {
                             cmd.optString("key", cmd.optString("name")).matches("(?i)enter|return");
                     BooleanSupplier permitted = () -> live.getAsBoolean() && (!text || typing);
                     if (text && !typing) error = "typing_disabled";
-                    else error = device.execute(kind, cmd, screen, typing, permitted, q -> host.review(q, permitted));
+                    else {
+                        boolean physical = !kind.equals("move") || cmd.has("segments");
+                        if (physical) host.interaction(screen);
+                        error = device.execute(kind, cmd, screen, typing, permitted, q -> host.review(q, permitted));
+                        if (physical && error == null) host.interaction(screen);
+                    }
                 }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt(); return;
@@ -268,10 +293,10 @@ public final class SkydiveCommands {
                 host.action("服务端停止当前动作", "共享仍连接", 1, 0);
                 host.report("动作已停，可继续任务");
             }
-            if (step.batch == skipPacket) continue;
+            if (step.batch() == skipPacket) continue;
             if (error != null) {
                 device.cancelStroke();
-                skipPacket = group.get(group.size()-1).batch;
+                skipPacket = group.get(group.size()-1).batch();
                 if (ticket == generation) host.report(status(error));
             } else if (kind.equals("pinch")) host.report("双指缩放已执行");
             if (error != null || !(kind.equals("move") || kind.equals("wait") || kind.equals("sleep") ||

@@ -28,14 +28,17 @@ import org.json.JSONObject
 
 /** One owner for physical input, the selected root pipe and a revocable video permission. */
 class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initialHeight: Int,
-                     private val stop: Consumer<String>) {
+                     private val stop: Consumer<String>, private val checkSoon: Runnable) {
     companion object {
         @Volatile private var owner: SkydiveDevice? = null
         internal fun inUse() = owner != null
         internal fun abort(reason: String) { owner?.let { it.revoke(); it.stop.accept(reason) } }
         internal fun windowChanged(id: Int = -1) {
             val current = owner ?: return
-            if (id < 0 || id != current.barWindowId) current.revoke()
+            if (id < 0 || id != current.barWindowId) {
+                current.revoke()
+                current.checkSoon.run()
+            }
         }
         @JvmStatic fun accessibilityReady() = PhoneA11yService.instance != null
         @JvmStatic fun rootReady(context: Context) = PhoneControl.get(context).background.streamingRoot() != null
@@ -87,10 +90,8 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
     @Volatile private var held = SkydiveGuard.Hold.NO_WINDOW
     fun holdMessage(): String = if (grant != null && visibleEpoch() < 0)
         SkydiveGuard.Hold.READING.label else held.label
-    private var cursor: SkydiveTouch.Point? = null
-    private var cursorEpoch = -1L
-    private var completedDrag = false
-    private var dragAnchor = false
+    private val pointer = StrokeCursor()
+    fun continuesStroke(window: Long) = pointer.drawing(window, SystemClock.uptimeMillis())
     private val heldPen = java.util.concurrent.atomic.AtomicReference<String?>()
     private fun lift(cancel: Boolean) {
         val channel = root ?: return
@@ -107,7 +108,10 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
         }
         if (cancel) Thread(end, "stroke-cancel").start() else end.run()
     }
-    fun cancelStroke() { lift(true) }
+    fun cancelStroke() {
+        pointer.invalidate()
+        lift(true)
+    }
     private val approved = mutableSetOf<String>()
     private var taskApproved = false
     private val controlPrefs = app.getSharedPreferences("skydive-controls", Context.MODE_PRIVATE)
@@ -214,21 +218,24 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
     }
 
     private fun touch(motion: SkydiveTouch.Motion, page: SkydiveGuard.Page, valid: BooleanSupplier,
-                      draw: Boolean, keep: Boolean, viewport: SkydiveTouch): Boolean {
+                      draw: Boolean, keep: Boolean, scroll: Boolean, viewport: SkydiveTouch): Boolean {
         // Map from a single, immutable video coordinate space for all fingers in a gesture.
         fun px(x: Double) = (x * size.x / viewport.w).toFloat().coerceAtMost(size.x - 1f)
         fun py(y: Double) = (y * size.y / viewport.h).toFloat().coerceAtMost(size.y - 1f)
         val paths = motion.paths
         if (root != null) {
-            val pen = if (draw) heldPen.get() ?: java.util.UUID.randomUUID().toString() else null
+            val previous = if (draw) heldPen.get() else null
+            val pen = if (draw) previous ?: java.util.UUID.randomUUID().toString() else null
             val req = packet("touch", page).apply {
                 if (pen != null) {
                     putString("pen", pen)
                     putBoolean("keepDown", keep)
+                    putBoolean("resumePen", previous != null)
                 }
+                putBoolean("scroll", scroll)
                 putLong("duration", motion.duration)
                 putIntArray("counts", IntArray(paths.size) { paths[it].size })
-                putFloatArray("points", paths.flatten().flatMap { listOf(px(it.x), py(it.y)) }.toFloatArray())
+                putFloatArray("points", motion.coordinates(size.x, size.y, viewport))
             }
             if (pen != null) heldPen.set(pen)
             val sent = root.execute(req) {
@@ -332,7 +339,7 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
             (policy.confirmMode == com.ai.codex.phone.ConfirmMode.TASK || pkg in policy.confirmEveryWritePackages ||
                 !trusted && controlPrefs.getBoolean("reviewFirst", false))) return false
         val intent = launcherIntent(entry) ?: return false
-        return runCatching { activity.startActivity(intent); revoke(); true }.getOrDefault(false)
+        return runCatching { activity.startActivity(intent); revoke(); checkSoon.run(); true }.getOrDefault(false)
     }
 
     private fun launch(entry: AppEntry, valid: BooleanSupplier): Boolean {
@@ -344,6 +351,7 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
             else {
                 (service ?: app).startActivity(intent)
                 revoke()
+                checkSoon.run()
                 done.accept(true)
             }
         }
@@ -366,7 +374,8 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
             version > 0 && viewport === geometry && visibleEpoch() == version && valid.asBoolean
         }
         if (!fresh.asBoolean) return "stale_frame"
-        if (cursorEpoch != version) { cursor = null; cursorEpoch = version; completedDrag = false; dragAnchor = false }
+        pointer.bind(version)
+        val cursor = pointer.point
         val kind = when (raw) {
             "gesture" -> cmd.optString("name", cmd.optString("gesture")).lowercase()
             "press", "key" -> when (cmd.optString("key", cmd.optString("name")).lowercase()) {
@@ -378,17 +387,20 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
             }
             else -> raw
         }
-        if (kind != "drag" && !(kind == "move" && dragAnchor)) lift(false)
-        if (kind == "move" && !dragAnchor) { cursor = viewport.target(cmd, cursor); return null }
-        if (kind == "release") {
-            dragAnchor = false
-            if (!completedDrag) return "no_contact"
-            completedDrag = false
-            return null // An explicit release also ends a contact spanning multiple packets.
+        val continuation = continuesStroke(version)
+        val drawing = kind == "drag" || kind == "move" && continuation
+        val first = cmd.optJSONArray("segments")?.optJSONObject(0) ?: cmd
+        val explicit = first.has("from") || first.has("start") || first.has("path") || first.has("points")
+        if (!drawing || !continuation || explicit) lift(false)
+        if (kind == "move" && !drawing) {
+            // A grouped continuation that expired during planning cannot become a new contact.
+            if (cmd.has("segments")) return "no_contact"
+            pointer.move(viewport.target(cmd, cursor))
+            return null
         }
-        completedDrag = false
-        val drawing = kind == "drag" || kind == "move" && dragAnchor
-        dragAnchor = false
+        if (kind == "release") return if (pointer.release()) null else "no_contact"
+        val keep = drawing && cmd.optBoolean("continueStroke")
+        pointer.release()
         val target = if (kind == "launch_app" || kind == "open_app")
             launchTarget(cmd) ?: return "app_unavailable" else null
         val writing = kind == "text" || kind == "type" || kind == "enter"
@@ -403,8 +415,8 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
             else -> return "unsupported_command"
         }
         if (drawing && motion != null && motion.paths.isEmpty()) {
-            cursor = motion.cursor
-            dragAnchor = true
+            if (!keep) lift(false)
+            pointer.drag(motion.cursor, SystemClock.uptimeMillis(), keep, anchor = true)
             return null
         }
         // The existing receipt covers planning. Revalidate once, immediately before dispatch,
@@ -442,12 +454,14 @@ class SkydiveDevice(context: Context, useRoot: Boolean, initialWidth: Int, initi
         if (!fresh.asBoolean || !refresh() || grant?.page != page || !fresh.asBoolean || haltReason() != null)
             return "stale_frame"
         val sent = when {
-            motion != null -> touch(motion, page, fresh, drawing, cmd.optBoolean("continueStroke"), viewport).also { if (it) cursor = motion.cursor }
+            motion != null -> touch(motion, page, fresh, drawing, keep, kind == "scroll", viewport).also { sent ->
+                if (sent && drawing) pointer.drag(motion.cursor, SystemClock.uptimeMillis(), keep)
+                else if (sent) pointer.move(motion.cursor)
+            }
             target != null -> launch(target, fresh)
             writing -> write(content, page, fresh)
             else -> key(kind, page, fresh)
         }
-        completedDrag = sent && drawing
         return if (sent) null else "input_rejected"
     }
 }

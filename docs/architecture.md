@@ -64,6 +64,14 @@ flowchart LR
 
 `ViewerSyntax` 在后台读取 Sora 文档行，终端输出可直接指定同一个字符串的起止位置。主线程只给 `SourceEditor` 设置一次语法样式。跳转时只更新 `LineRange`，绘制可见行时根据范围决定行背景和行号栏背景。
 
+### Skydive 的输入和画面
+
+1. `SkydiveCommands` 在主线程按收到顺序处理命令。`StrokeBatch` 区分完整路径与待续笔画。只有同一代、同一窗口且尚未被工作线程取走的连续部分可以合并。合并保留原始命令 ID 和时效检查。
+2. `SkydiveDevice` 在串行输入线程上执行授权、窗口复核与分发。`StrokeCursor` 将坐标和续笔状态绑定到窗口，撤销时清除其有效性。`StrokePath` 在视频坐标系内简化路径，`MotionPacing` 依据物理距离和单调时钟安排 Root 移动事件。
+3. `FrameCadence` 仅记录时间和窗口代号。补帧通过 WebRTC 纹理线程请求，不保存像素。`FrameReceipt` 在主线程追踪当前窗口和起始帧计数。只有窗口、采集代号、发送统计和视频尺寸均符合要求时才向输入线程发布可操作的窗口代号。
+
+[动作回放及测量边界](performance/1.0.0.54/README.md)
+
 ### 调度与功耗
 
 - `DeadlineAlarm` 由其串行队列持有。没有待办时撤销回调。RPC、权限变更、停止请求、任务静默核对和前台进度文字分别提供截止时间，取其中最早的一个。

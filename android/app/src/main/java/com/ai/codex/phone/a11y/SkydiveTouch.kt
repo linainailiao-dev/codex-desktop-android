@@ -11,7 +11,19 @@ import kotlin.math.min
 /** Positions are pixels of the negotiated video, including when the encoder scales a tall display. */
 internal class SkydiveTouch(val w: Int, val h: Int) {
     data class Point(val x: Double, val y: Double)
-    data class Motion(val paths: List<List<Point>>, val duration: Long, val label: String, val cursor: Point)
+    data class Motion(val paths: List<List<Point>>, val duration: Long, val label: String, val cursor: Point) {
+        // All fingers share the same source geometry. No boxed Float lists on the IPC path.
+        fun coordinates(width: Int, height: Int, viewport: SkydiveTouch): FloatArray {
+            val result = FloatArray(2 * paths.sumOf { it.size })
+            var index = 0
+            for (track in paths) for (i in track.indices) {
+                val p = track[i]
+                result[index++] = (p.x * width / viewport.w).toFloat().coerceAtMost(width - 1f)
+                result[index++] = (p.y * height / viewport.h).toFloat().coerceAtMost(height - 1f)
+            }
+            return result
+        }
+    }
 
     private fun at(x: Double, y: Double): Point {
         require(x >= 0 && y >= 0 && x < w && y < h)
@@ -115,12 +127,8 @@ internal class SkydiveTouch(val w: Int, val h: Int) {
         require(path.isNotEmpty())
         // A zero-distance drag can be the first anchor. Never inject a tap for it.
         if (path.size == 1) return Motion(emptyList(), 0L, "笔画起点", path.first())
-        val length = path.zipWithNext().sumOf { (a, b) -> hypot(b.x - a.x, b.y - a.y) }
-        val speedMs = (length * 950.0 / max(w, h)).roundToLong()
-        if (estimated || duration == 0L) duration = max(duration, speedMs)
-        duration = max(duration, (path.size - 1) * 7L).coerceIn(60L, 1800L)
-        // Bound the RPC while keeping both endpoints. Typical paths pass through unchanged.
-        val line = if (path.size <= 256) path else List(256) { path[it * path.lastIndex / 255] }
+        val line = StrokePath.reduce(path)
+        duration = StrokePath.duration(line, max(w, h), duration, estimated)
         return Motion(listOf(line), duration, if (line.size > 2) "连续笔画" else "拖动", line.last())
     }
 
@@ -132,13 +140,13 @@ internal class SkydiveTouch(val w: Int, val h: Int) {
         }
         if (kind == "drag") return drag(cmd, cursor)
         val start = cursor ?: Point(w / 2.0, h / 2.0)
-        val p = target(cmd, if (kind in listOf("pinch", "scroll", "fling")) start else cursor)
+        val p = target(cmd, if (kind == "pinch" || kind == "scroll" || kind == "fling") start else cursor)
         return when (kind) {
             "click", "tap", "long_press" -> {
                 val button = cmd.optString("button", "left").lowercase()
                 require(button in listOf("", "left", "primary", "right", "secondary"))
                 val hold = kind == "long_press" || button == "right" || button == "secondary"
-                val ms = if (hold) cmd.optLong("ms", 650).also { require(it in 450L..1800L) } else 62L
+                val ms = if (hold) cmd.optLong("ms", 650).also { require(it in 450L..1800L) } else 48L
                 Motion(listOf(listOf(p)), ms, if (hold) "长按" else "点按", p)
             }
             "pinch" -> Motion(pinch(p, cmd), duration(440), "双指缩放", p)
@@ -149,7 +157,9 @@ internal class SkydiveTouch(val w: Int, val h: Int) {
                 // A positive scroll delta moves the content up. Keep swipes away from system edges.
                 val q = at((p.x - dx).coerceIn(w * .05, w * .95), (p.y - dy).coerceIn(h * .06, h * .94))
                 require(abs(p.x - q.x) + abs(p.y - q.y) >= 1)
-                Motion(listOf(listOf(p, q)), duration(if (kind == "fling") 120 else 340), "滑动", p)
+                val travel = hypot(p.x - q.x, p.y - q.y) / max(w, h)
+                val ms = if (kind == "fling") 120 else (115 + travel * 430).roundToLong().toInt().coerceIn(140, 340)
+                Motion(listOf(listOf(p, q)), duration(ms), "滑动", p)
             }
             else -> error("unsupported")
         }

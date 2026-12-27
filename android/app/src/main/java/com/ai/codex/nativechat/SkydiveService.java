@@ -1,6 +1,7 @@
 package com.ai.codex.nativechat;
 
 import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.skydive.FrameReceipt;
 import com.ai.codex.nativechat.skydive.SkydiveCommands;
 import com.ai.codex.nativechat.skydive.SkydiveEffort;
 import com.ai.codex.nativechat.skydive.SkydiveLink;
@@ -31,6 +32,8 @@ import java.lang.ref.WeakReference;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -155,6 +158,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean queuedCheck = new AtomicBoolean();
     private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "live-privacy"));
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
@@ -170,8 +174,8 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
     private AppEntry initialApp;
     private long openingAt, offlineSince;
     private volatile boolean ended, paused, confirmed, checking, offline;
-    private volatile long panelWindow = -1;
-    private long started, frames, bytes, noteUntil, waitSince, lastReported, resumeAfter;
+    private final FrameReceipt receipt = new FrameReceipt();
+    private long started, frames, bytes, noteUntil, waitSince, lastReported;
     private int lastNotice = -1;
     private SkydiveOptions.Size displaySize, sourceSize, lastEncoded;
     private SkydiveOptions.Quality quality;
@@ -220,7 +224,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
             displaySize = SkydiveOptions.Size.display(this);
             quality = launch.options().quality();
             sourceSize = quality.fit(displaySize);
-            device = new SkydiveDevice(this, root, sourceSize.width(), sourceSize.height(), this::end);
+            device = new SkydiveDevice(this, root, sourceSize.width(), sourceSize.height(), this::end, this::checkSoon);
             if (!device.acquire()) { finish("手机操控通道正忙，请稍后重试。"); return START_NOT_STICKY; }
             bar = new SkydiveBar(this, this::handle);
             bar.show();
@@ -279,6 +283,17 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
                 .addAction(new Notification.Action.Builder(null, "停止共享", operation("stop")).build()).build();
     }
 
+    // Revocation is immediate. Only the following window inspection is coalesced, off the UI thread.
+    private void checkSoon() {
+        if (ended || paused || checking || offline || resizing || !queuedCheck.compareAndSet(false, true)) return;
+        try {
+            watchdog.schedule(() -> {
+                queuedCheck.set(false);
+                check();
+            }, 32L, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException closed) { queuedCheck.set(false); }
+    }
+
     private void check() {
         if (ended) return;
         try {
@@ -318,6 +333,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
             dismiss(false);
             log(missing ? "网络暂时中断，保留当前任务" : "原连接已恢复，等待新画面");
             sync();
+            if (!missing) checkSoon();
         });
     }
 
@@ -327,7 +343,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
             long now = SystemClock.elapsedRealtime();
             if (offline && now - offlineSince > 20000L) { finish("网络中断超过 20 秒，已结束共享。"); return; }
             if (!confirmed && now - started > 55000) { finish("Skydive 未确认会话，请检查账号权限和网络。"); return; }
-            if (media && confirmed && panelWindow < 0 && now - waitSince > 30000) {
+            if (media && confirmed && receipt.ready() < 0 && now - waitSince > 30000) {
                 finish("已连接，但未检测到视频传输。请检查共享范围并重试。"); return;
             }
             if (media && confirmed && lastReported > 0 && now - lastReported > 20000 && now - waitSince > 20000) {
@@ -335,7 +351,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
             }
             // A slow guard must still revoke media independently of its worker.
             // Normal updates arrive from the guard, commands and RTC callbacks.
-            if (media && (!permitsFrame() || panelWindow > 0 && panelWindow != device.visibleEpoch())) sync();
+            if (media && (!permitsFrame() || receipt.target() != device.visibleEpoch())) sync();
             main.postDelayed(this, 500L);
         }
     };
@@ -347,7 +363,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
         quality = next;
         if (target.equals(sourceSize)) return;
         resizing = true;
-        panelWindow = -1;
+        receipt.track(-1, frames);
         commands.invalidate();
         dismiss(false);
         device.revoke();
@@ -357,11 +373,11 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
         peer.resize(target, () -> main.post(() -> {
             if (ended || sourceSize != target) return;
             device.updateVideoSize(target.width(), target.height());
-            resumeAfter = frames;
             waitSince = SystemClock.elapsedRealtime();
             resizing = false;
             log("切换采集尺寸 · " + next.label + " · " + target.label());
             sync();
+            checkSoon();
         }));
     }
 
@@ -369,21 +385,19 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
         if (ended || peer == null) return;
         if (bar != null) device.setBarWindowId(bar.windowId());
         startFromPanel();
-        boolean allowed = permitsFrame() && confirmed;
+        long epoch = confirmed ? frameEpoch() : -1;
+        boolean allowed = epoch > 0;
+        boolean transition = receipt.track(epoch, frames);
         if (allowed != media) {
             media = allowed;
-            panelWindow = -1;
             waitSince = SystemClock.elapsedRealtime();
-            resumeAfter = frames;
             peer.media(media);
             if (!media) { commands.invalidate(); dismiss(false); }
-        }
-        if (panelWindow > 0 && panelWindow != device.visibleEpoch()) {
-            panelWindow = -1;
-            resumeAfter = frames;
+        } else if (media && transition) {
             waitSince = SystemClock.elapsedRealtime();
             commands.invalidate();
             dismiss(false);
+            peer.requestSurface(epoch);
         }
         flush();
         refresh();
@@ -393,7 +407,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
         return !ended && !paused && !checking && !offline && !resizing && device != null && device.visibleEpoch() > 0;
     }
     @Override public long window() {
-        long epoch = panelWindow;
+        long epoch = receipt.ready();
         return confirmed && permitsFrame() && epoch == device.visibleEpoch() &&
                 !peer.blackFrame(epoch) ? epoch : -1;
     }
@@ -441,6 +455,7 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
                 dismiss(false);
                 if (paused && confirmed) peer.send(object("type", "audio_clear").toString());
                 sync();
+                if (!paused) checkSoon();
             }
         }
     }
@@ -491,29 +506,37 @@ public final class SkydiveService extends Service implements SkydivePeer.Sink, S
             if (ended || resizing || source != sourceSize) return;
             lastReported = SystemClock.elapsedRealtime();
             long previousFrames = frames;
+            if (media && receipt.target() != frameEpoch()) sync();
             frames = count;
             bytes = total;
-            long epoch = device.visibleEpoch();
-            if (media && count > resumeAfter && total > 0 && epoch > 0 &&
-                    observed == epoch && peer.capturedEpoch() == epoch) {
+            long epoch = frameEpoch();
+            if (media && receipt.matches(epoch, observed, peer.capturedEpoch(), count, total)) {
                 if (encoded != null && count > previousFrames && !encoded.equals(lastEncoded)) {
                     lastEncoded = encoded;
                     log("实际发送尺寸 · " + encoded.label());
                     if (device.updateVideoSize(encoded.width(), encoded.height())) {
-                        panelWindow = -1;
-                        resumeAfter = frames;
+                        receipt.track(-1, frames);
                         waitSince = lastReported;
                         commands.invalidate();
                         dismiss(false);
+                        checkSoon();
                         refresh();
                         return;
                     }
                 }
-                panelWindow = epoch;
+                receipt.confirm(epoch);
                 flush();
             }
             refresh();
         });
+    }
+
+    @Override public void interaction(long epoch) {
+        if (epoch > 0 && epoch == window()) peer.interaction();
+    }
+
+    @Override public boolean needsReceipt(long epoch) {
+        return epoch > 0 && receipt.ready() != epoch && frameEpoch() == epoch;
     }
 
     @Override public long frameEpoch() { return permitsFrame() ? device.visibleEpoch() : -1; }

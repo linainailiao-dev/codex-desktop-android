@@ -98,7 +98,7 @@ def main():
                  "Workbench", "WorkbenchPanels", "TerminalPanel", "TerminalSessions", "BrowserPanel", "FilePanel", "ProjectBrowser", "files/ViewerSource", "files/ViewerSyntax",
                  "files/SourcePositions", "files/FragmentSearch", "files/SourceEditor", "files/LineRange",
                  "ChatSidebar", "AgentPanel", "AgentThreads", "SidebarRows", "SidebarSelection", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
-                 "SkydivePanel", "skydive/SkydiveEffort", "skydive/SkydiveOptions", "SkydivePermissions", "SkydiveService", "skydive/SkydivePeer", "skydive/FrameLuma", "skydive/SkydiveLink", "skydive/SkydiveCommands",
+                 "SkydivePanel", "skydive/SkydiveEffort", "skydive/SkydiveOptions", "SkydivePermissions", "SkydiveService", "skydive/SkydivePeer", "skydive/FrameLuma", "skydive/FrameCadence", "skydive/FrameReceipt", "skydive/StrokeBatch", "skydive/SkydiveLink", "skydive/SkydiveCommands",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
                  "NetworkNotice", "files/ChatImage", "ChatImageStrip", "files/ViewedImages", "timeline/CommandSummary",
                  "ShellPanel", "ShellSyntax", "files/CommandFiles", "CommandTracker", "ComposerPrediction", "ComposerHint", "ChatTextActions", "ChatMarkdown", "markdown/MarkdownRenderer", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
@@ -111,7 +111,8 @@ def main():
         require(f"android/app/src/main/java/com/ai/codex/nativechat/{name}.java")
     require("android/app/src/main/java/com/ai/codex/scheduling/DeadlineAlarm.java")
     require("android/app/src/main/java/com/ai/codex/CodexChatFileProvider.java")
-    for name in ("a11y/SkydiveBar", "a11y/SkydiveAppTarget", "a11y/SkydiveDevice", "a11y/SkydiveGuard", "a11y/SkydiveTouch", "background/SkydiveRoot"):
+    for name in ("a11y/SkydiveBar", "a11y/SkydiveAppTarget", "a11y/SkydiveDevice", "a11y/SkydiveGuard", "a11y/SkydiveTouch",
+                 "a11y/StrokePath", "a11y/StrokeCursor", "background/MotionPacing", "background/SkydiveRoot"):
         require(f"android/app/src/main/java/com/ai/codex/phone/{name}.kt")
     require("android/app/src/main/assets/licenses/webrtc-150.7871.04.txt")
 

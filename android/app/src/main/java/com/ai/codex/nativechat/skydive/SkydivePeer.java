@@ -25,6 +25,7 @@ public final class SkydivePeer implements PeerConnection.Observer, DataChannel.O
     public interface Sink {
         boolean permitsFrame();
         long frameEpoch();
+        boolean needsReceipt(long epoch);
         void progress(String line);
         void interrupted(boolean offline);
         void incoming(String data);
@@ -57,6 +58,9 @@ public final class SkydivePeer implements PeerConnection.Observer, DataChannel.O
     private volatile long captured = -1;
     private volatile long blackEpoch = -1;
     private long lastProbe, probeEpoch = -1;
+    private final FrameCadence cadence = new FrameCadence();
+    private long requestedStats, deliveredStats; // RTC queue
+    public void interaction() { cadence.interaction(SystemClock.elapsedRealtime()); }
     public boolean blackFrame(long epoch) { return epoch > 0 && blackEpoch == epoch; }
     public long capturedEpoch() { return captured; }
     private EglBase egl;
@@ -152,27 +156,56 @@ public final class SkydivePeer implements PeerConnection.Observer, DataChannel.O
         });
         var source = videoSource.getCapturerObserver();
         capture.initialize(textures, app, new CapturerObserver() {
-            private long last;
+            private final android.os.Handler handler = textures.getHandler();
+            private long due = -1;
+            private final Runnable trailing = () -> {
+                due = -1;
+                if (closed.get() || !sending) return;
+                if (cadence.takePending(sink.frameEpoch())) textures.forceFrame();
+            };
+
             @Override public void onCapturerStarted(boolean ok) {
                 source.onCapturerStarted(ok);
                 if (!ok) fail("屏幕共享未启动。");
             }
-            @Override public void onCapturerStopped() { source.onCapturerStopped(); }
+            @Override public void onCapturerStopped() {
+                handler.removeCallbacks(trailing);
+                source.onCapturerStopped();
+            }
             @Override public void onFrameCaptured(VideoFrame frame) {
+                if (closed.get() || !sending) return;
                 long now = SystemClock.elapsedRealtime();
-                if (closed.get() || !sending || now - last < 60) return;
                 long epoch = sink.frameEpoch();
                 if (epoch < 1) return;
                 var expected = format;
                 if (frame.getRotatedWidth() != expected.width() || frame.getRotatedHeight() != expected.height()) return;
-                last = now;
+                long wait = cadence.delay(epoch, now);
+                if (wait > 0) {
+                    // MediaProjection may go quiet immediately after an update. Ask the helper
+                    // for the latest texture only if no newer frame was delivered by then.
+                    long target = now + wait + 4;
+                    if (due < 0 || target < due) {
+                        if (due >= 0) handler.removeCallbacks(trailing);
+                        due = target;
+                        handler.postDelayed(trailing, wait + 4);
+                    }
+                    return;
+                }
+                if (due >= 0) {
+                    handler.removeCallbacks(trailing);
+                    due = -1;
+                }
                 inspectBrightness(frame, epoch, now);
                 if (closed.get() || !sending || epoch != sink.frameEpoch()) return;
+                long generation = reportGeneration;
                 source.onFrameCaptured(frame);
+                if (closed.get() || !sending || generation != reportGeneration || epoch != sink.frameEpoch()) return;
+                boolean first = captured != epoch;
                 captured = epoch;
+                if (first) quickReceipt(epoch, generation, 0);
             }
         });
-        capture.startCapture(format.width(), format.height(), 15);
+        capture.startCapture(format.width(), format.height(), FrameCadence.CAPTURE_FPS);
         started = true;
         sink.progress("正在协商音视频");
         peer.createOffer(new Op() {
@@ -269,14 +302,35 @@ public final class SkydivePeer implements PeerConnection.Observer, DataChannel.O
             if (capture == null || !started) { fail("尚未开始采集画面，请重新共享。"); return; }
             captured = blackEpoch = -1;
             format = next;
-            capture.changeCaptureFormat(next.width(), next.height(), 15);
+            capture.changeCaptureFormat(next.width(), next.height(), FrameCadence.CAPTURE_FPS);
             applyBitrate();
             changed.run();
         });
     }
 
+    private void quickReceipt(long epoch, long generation, int attempt) {
+        int delay = FrameCadence.receiptDelay(attempt);
+        if (delay < 0 || closed.get()) return;
+        try {
+            queue.schedule(() -> guarded(() -> {
+                if (!sending || !mediaRunning || generation != reportGeneration || captured != epoch
+                        || !sink.needsReceipt(epoch)) return;
+                report();
+                quickReceipt(epoch, generation, attempt + 1);
+            }), delay, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException done) { /* The session ended during capture. */ }
+    }
+
+    public void requestSurface(long epoch) {
+        submit(() -> {
+            if (sending && mediaRunning && textures != null && captured != epoch && epoch > 0
+                    && epoch == sink.frameEpoch()) textures.forceFrame();
+        });
+    }
+
     private void report() {
         if (!sending || !mediaRunning) return;
+        long sequence = ++requestedStats;
         long generation = reportGeneration;
         // MediaProjection need not signal a new buffer on a static screen. Ask the texture
         // helper for the current surface after a window becomes shareable.
@@ -298,8 +352,15 @@ public final class SkydivePeer implements PeerConnection.Observer, DataChannel.O
                 if (m.get("framesSent") instanceof Number n) frames += n.longValue();
                 if (m.get("bytesSent") instanceof Number n) bytes += n.longValue();
             }
-            if (!closed.get() && sending && generation == reportGeneration && source == format)
-                sink.sent(frames, bytes, observed, source, encoded);
+            long count = frames, total = bytes;
+            var dimensions = encoded;
+            submit(() -> {
+                // A slow earlier stats callback must never roll back the newest frame counter.
+                if (sending && generation == reportGeneration && source == format && sequence > deliveredStats) {
+                    deliveredStats = sequence;
+                    sink.sent(count, total, observed, source, dimensions);
+                }
+            });
         });
     }
 

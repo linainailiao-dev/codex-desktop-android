@@ -16,7 +16,7 @@ import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.ai.codex.phone.a11y.SkydiveGuard
-import kotlin.math.min
+import com.ai.codex.phone.a11y.StrokeCursor
 
 /**
  * One local call on an already approved root pipe. No shell input, display selector,
@@ -31,39 +31,46 @@ internal object SkydiveRoot {
         val down: Long, val end: (Boolean) -> Unit)
     private val penLock = Any()
     private var pen: Contact? = null
+    private var timeout: java.util.concurrent.ScheduledFuture<*>? = null
     private val timer by lazy {
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+        java.util.concurrent.ScheduledThreadPoolExecutor(1, java.util.concurrent.ThreadFactory { task ->
             Thread(task, "pen-lift").apply { isDaemon = true }
-        }
+        }).apply { removeOnCancelPolicy = true }
+    }
+
+    private fun detach(): Contact? {
+        timeout?.cancel(false)
+        timeout = null
+        return pen.also { pen = null }
     }
 
     private fun lift(id: String, cancel: Boolean) = synchronized(penLock) {
         val old = pen
         if (old != null && old.id == id) {
-            pen = null
+            detach()
             old.end(cancel)
         }
     }
 
-    private fun resume(id: String, pkg: String, window: Int, start: android.graphics.PointF): Long? =
+    private fun resume(id: String, pkg: String, window: Int, x: Float, y: Float): Long? =
         synchronized(penLock) {
-            val old = pen ?: return@synchronized null
-            pen = null
+            val old = detach() ?: return@synchronized null
             if (old.id == id && old.app == pkg && old.window == window &&
-                old.x == start.x && old.y == start.y && SystemClock.uptimeMillis() - old.down < 8000L) old.down
+                old.x == x && old.y == y && SystemClock.uptimeMillis() - old.down < 8000L) old.down
             else { old.end(old.app != pkg || old.window != window); null }
         }
 
     private fun holdContact(next: Contact) = synchronized(penLock) {
         pen = next
-        timer.schedule({
+        timeout = timer.schedule({
             synchronized(penLock) {
                 if (pen === next) {
                     pen = null
+                    timeout = null
                     runCatching { next.end(false) }
                 }
             }
-        }, 420L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }, StrokeCursor.HOLD_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun foreground(): String {
@@ -160,24 +167,20 @@ internal object SkydiveRoot {
                 val limit = if (counts.size == 1) 256 else 64
                 require(duration in 40L..1800L && counts.size in 1..10 && counts.all { it in 1..limit })
                 require(points.size == 2 * counts.sum())
-                var i = 0
-                val tracks = counts.map { n ->
-                    Array(n) {
-                        val x = points[i++]
-                        val y = points[i++]
-                        require(x >= 0 && x < size.x && y >= 0 && y < size.y)
-                        android.graphics.PointF(x, y)
-                    }
+                for (i in points.indices step 2) {
+                    require(points[i] >= 0 && points[i] < size.x && points[i + 1] >= 0 && points[i + 1] < size.y)
                 }
+                val cadence = MotionPacing.interval(display.refreshRate)
                 require(current() && foreground() == pkg)
                 val rotation = display.rotation
                 val active = { unlocked() && display.rotation == rotation }
                 val id = request.getString("pen")
                 if (id != null) {
-                    require(id.length == 36 && tracks.size == 1 && tracks[0].size >= 2)
-                    send.draw(tracks.single(), duration, id, pkg, request.getInt("window", -1),
-                        request.getBoolean("keepDown"), active)
-                } else send.stroke(tracks, duration, active)
+                    require(id.length == 36 && counts.size == 1 && counts[0] >= 2)
+                    if (!send.draw(points, duration, id, pkg, request.getInt("window", -1),
+                            request.getBoolean("keepDown"), request.getBoolean("resumePen"), cadence, active))
+                        return response
+                } else send.stroke(counts, points, duration, cadence, request.getBoolean("scroll"), active)
             }
             else -> error("unsupported")
         }
@@ -202,15 +205,15 @@ internal object SkydiveRoot {
 
         // Deliver every corner in order, even when a busy InputManager delayed one sample.
         // A short line gets intermediate points as well, like a real moving finger.
-        fun draw(path: Array<android.graphics.PointF>, duration: Long, id: String, pkg: String,
-                 window: Int, keepDown: Boolean, active: () -> Boolean) {
+        fun draw(path: FloatArray, duration: Long, id: String, pkg: String,
+                 window: Int, keepDown: Boolean, mustResume: Boolean, cadence: Long, active: () -> Boolean): Boolean {
             val properties = arrayOf(MotionEvent.PointerProperties().apply {
                 this.id = 0
                 toolType = MotionEvent.TOOL_TYPE_FINGER
             })
             val coords = arrayOf(MotionEvent.PointerCoords().apply { pressure = 1f; size = .04f })
-            val start = path.first()
-            val existing = resume(id, pkg, window, start)
+            val existing = resume(id, pkg, window, path[0], path[1])
+            if (mustResume && existing == null) return false
             val segmentStart = SystemClock.uptimeMillis()
             val down = existing ?: segmentStart
             fun point(kind: Int, x: Float, y: Float) {
@@ -223,54 +226,52 @@ internal object SkydiveRoot {
             var finished = false
             try {
                 check(active())
-                if (existing == null) point(MotionEvent.ACTION_DOWN, start.x, start.y)
-                val steps = maxOf(1, (duration / (10 * path.lastIndex)).toInt())
+                if (existing == null) point(MotionEvent.ACTION_DOWN, path[0], path[1])
                 var checked = segmentStart
-                for (i in 1..path.lastIndex) {
-                    val a = path[i - 1]
-                    val b = path[i]
-                    for (step in 1..steps) {
-                        val at = segmentStart + duration * ((i - 1) * steps + step) / (path.lastIndex * steps)
-                        val wait = at - SystemClock.uptimeMillis()
-                        if (wait > 0) Thread.sleep(wait)
-                        val now = SystemClock.uptimeMillis()
-                        check(now - segmentStart <= duration + 550)
-                        if (now - checked > 75) {
-                            check(active() && foreground() == pkg)
-                            checked = now
-                        }
-                        val f = step.toFloat() / steps
-                        point(MotionEvent.ACTION_MOVE, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
+                MotionPacing.draw(path, duration, cadence, { SystemClock.uptimeMillis() - segmentStart }) { at, x, y ->
+                    val wait = segmentStart + at - SystemClock.uptimeMillis()
+                    if (wait > 0) Thread.sleep(wait)
+                    val now = SystemClock.uptimeMillis()
+                    check(now - segmentStart <= duration + 550)
+                    if (now - checked >= 75) {
+                        check(active() && foreground() == pkg)
+                        checked = now
                     }
+                    point(MotionEvent.ACTION_MOVE, x, y)
                 }
-                val last = path.last()
+                val lastX = path[path.size - 2]
+                val lastY = path.last()
                 check(active() && foreground() == pkg)
-                if (keepDown) holdContact(Contact(id, pkg, window, last.x, last.y, down) { cancel ->
+                if (keepDown) holdContact(Contact(id, pkg, window, lastX, lastY, down) { cancel ->
                     val valid = !cancel && runCatching { active() && foreground() == pkg }.getOrDefault(false)
-                    point(if (valid) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL, last.x, last.y)
-                }) else point(MotionEvent.ACTION_UP, last.x, last.y)
+                    point(if (valid) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL, lastX, lastY)
+                }) else point(MotionEvent.ACTION_UP, lastX, lastY)
                 finished = true
+                return true
             } finally {
                 if (!finished) runCatching { point(MotionEvent.ACTION_CANCEL, coords[0].x, coords[0].y) }
             }
         }
 
-        fun stroke(tracks: List<Array<android.graphics.PointF>>, duration: Long, active: () -> Boolean) {
+        fun stroke(counts: IntArray, points: FloatArray, duration: Long, cadence: Long, scroll: Boolean,
+                   active: () -> Boolean) {
             val down = SystemClock.uptimeMillis()
-            val properties = Array(tracks.size) { index ->
+            val properties = Array(counts.size) { index ->
                 MotionEvent.PointerProperties().apply { id = index; toolType = MotionEvent.TOOL_TYPE_FINGER }
             }
-            val coords = Array(tracks.size) { MotionEvent.PointerCoords().apply { pressure = 1f; size = .04f } }
+            val coords = Array(counts.size) { MotionEvent.PointerCoords().apply { pressure = 1f; size = .04f } }
             var fingers = 0
             fun emit(action: Int, phase: Float) {
+                var offset = 0
                 for (index in 0 until fingers) {
-                    val path = tracks[index]
-                    val t = phase * path.lastIndex
-                    val p = path[t.toInt()]
-                    val q = path[min(path.lastIndex, t.toInt() + 1)]
+                    val last = counts[index] - 1
+                    val t = phase * last
+                    val p = offset + 2 * t.toInt()
+                    val q = if (t.toInt() == last) p else p + 2
                     val fraction = t - t.toInt()
-                    coords[index].x = p.x + (q.x - p.x) * fraction
-                    coords[index].y = p.y + (q.y - p.y) * fraction
+                    coords[index].x = points[p] + (points[q] - points[p]) * fraction
+                    coords[index].y = points[p + 1] + (points[q + 1] - points[p + 1]) * fraction
+                    offset += 2 * counts[index]
                 }
                 val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, fingers, properties, coords,
                     0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
@@ -278,18 +279,23 @@ internal object SkydiveRoot {
             }
             fun pointer(kind: Int) = kind or ((fingers - 1) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
             try {
-                while (fingers < tracks.size) {
+                while (fingers < counts.size) {
                     fingers++
                     emit(if (fingers == 1) MotionEvent.ACTION_DOWN else pointer(MotionEvent.ACTION_POINTER_DOWN), 0f)
                 }
-                val moving = tracks.any { it.size > 1 }
+                val moving = counts.any { it > 1 }
+                val period = if (moving) cadence else 60L
                 while (true) {
-                    val remaining = duration - (SystemClock.uptimeMillis() - down)
-                    if (remaining <= 0) break
-                    Thread.sleep(min(if (moving) 16L else 60L, remaining))
+                    val elapsed = SystemClock.uptimeMillis() - down
+                    if (elapsed >= duration) break
+                    val deadline = MotionPacing.next(elapsed, period, duration)
+                    Thread.sleep(deadline - elapsed)
                     check(active())
-                    if (moving) emit(MotionEvent.ACTION_MOVE, ((SystemClock.uptimeMillis() - down).toFloat() / duration).coerceIn(0f, 1f))
+                    val now = SystemClock.uptimeMillis() - down
+                    check(now <= duration + 550)
+                    if (moving) emit(MotionEvent.ACTION_MOVE, MotionPacing.phase(now, duration, scroll))
                 }
+                check(active())
                 while (fingers > 0) {
                     emit(if (fingers == 1) MotionEvent.ACTION_UP else pointer(MotionEvent.ACTION_POINTER_UP), 1f)
                     fingers--
