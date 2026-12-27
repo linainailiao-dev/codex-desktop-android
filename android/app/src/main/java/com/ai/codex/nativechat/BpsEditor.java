@@ -1,6 +1,11 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.ProviderProfiles.*;
+import com.ai.codex.nativechat.provider.BpsGrant;
+import com.ai.codex.nativechat.provider.ProviderDiscovery;
+import com.ai.codex.nativechat.provider.ProviderJson;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+
+import static com.ai.codex.nativechat.provider.ProviderProfiles.*;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;

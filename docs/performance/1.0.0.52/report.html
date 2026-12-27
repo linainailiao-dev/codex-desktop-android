@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN" data-metric="0">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Codex Native · 1.0.0.52 性能报告</title>
+<style>
+:root {--bg:#f5f6f4;--card:#fff;--ink:#192a27;--line:#d9e0de;--sub:#52625f;--accent:#006d56;--tint:#e4f3ed;--old:#a7b2af;--rail:#edf1ef;--warn:#a14620;--bar:#0d9570}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"Noto Sans SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(100%,1000px);margin:auto;padding:32px max(18px,env(safe-area-inset-left)) 56px}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding:0 0 18px;font-size:13px}
+.brand{font-weight:750;letter-spacing:.025em}.brand:before{content:"";display:inline-block;width:10px;height:10px;border-radius:4px;background:var(--bar);margin-right:9px}
+header span,.intro p,.foot,small,li,p{color:var(--sub)}
+.intro{padding:25px 0 14px;max-width:760px}.intro p{margin:8px 0}h1{font-size:clamp(26px,5.6vw,42px);line-height:1.27;margin:0;letter-spacing:-.035em;font-weight:780}
+h2{font-size:20px;line-height:1.45;margin:29px 0 9px}h3{margin:0 0 7px;font-size:16px}p{margin:6px 0 12px}
+.cards,.checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+article,.panel,.checks>div,.power{background:var(--card);border:1px solid var(--line);border-radius:18px}
+article{padding:17px 15px;display:flex;flex-direction:column;justify-content:space-between}
+article span{font-size:14px;font-weight:600}article b{font-size:clamp(28px,3.5vw,36px);font-weight:740;letter-spacing:-.04em;color:var(--accent);line-height:1.22;margin:12px 0 4px}
+article small{font-size:12px}
+.power{display:flex;align-items:center;gap:24px;padding:18px 21px;background:var(--tint);border:0;margin-top:13px}
+.power strong{font-size:32px;color:var(--accent);line-height:1.25;white-space:nowrap}.power p{margin:0;color:var(--ink);font-size:14px}
+.panel{overflow:hidden;margin-top:14px}.switch,.filters{display:flex;justify-content:flex-start;gap:5px;flex-wrap:wrap;min-width:0}
+.switch{background:var(--rail);border-radius:14px;padding:4px;width:fit-content}
+.filters{margin-top:10px}button{border:1px solid transparent;color:var(--sub);font:inherit;cursor:pointer;line-height:1.5;border-radius:11px;padding:7px 12px;font-size:14px;font-weight:590;background:transparent}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--bar);outline-offset:-3px}
+.switch button[aria-pressed="true"]{color:var(--ink);background:var(--card);box-shadow:0 1px 4px #1b372d15}.filters button{padding:4px 11px;border-radius:22px;font-size:13px;border-color:var(--line)}
+.filters button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:transparent}
+.head,summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);align-items:center;gap:15px;padding:15px 21px}
+.head{font-size:12px;padding-top:11px;padding-bottom:11px;background:var(--rail);color:var(--sub);font-weight:600}
+summary{cursor:pointer;list-style:none;border-top:1px solid var(--line)}summary::-webkit-details-marker{display:none}summary:hover,details[open]{background:var(--tint)}
+.scenario strong{display:block;line-height:1.45;font-size:14px}
+.scenario strong:before{content:"›";display:inline-block;margin-right:7px;font-size:17px;color:var(--accent);font-weight:650}
+details[open] .scenario strong:before{transform:rotate(90deg)}.scenario small{display:block;margin-left:14px;margin-top:3px;font-size:12px}
+.pair,.labels{display:grid;grid-template-columns:1fr 1fr .85fr;text-align:right;gap:5px;font-size:14px;align-items:baseline}
+.labels{font-size:12px}.new,.gain{color:var(--accent);font-weight:680}.loss{color:var(--warn)}.old{color:var(--sub)}
+.rails{grid-column:1 / 4;display:grid;gap:3px;margin:3px 0;background:linear-gradient(transparent 45%,var(--card) 45% 55%,transparent 55%)}
+.rails i{height:4px;display:block;border-radius:5px;background:var(--old);min-width:1px}.rails i+i{background:var(--bar)}
+.pair{display:none}html[data-metric="0"] .m0,html[data-metric="1"] .m1,html[data-metric="2"] .m2{display:grid}
+.detail{margin:0 18px 0 34px;padding-bottom:16px;font-size:13px}.detail p{margin:0 0 10px;color:var(--ink)}
+.detail div{display:flex;align-items:center;gap:14px;justify-content:space-between;color:var(--sub)}.detail strong{font-weight:550}
+.checks>div{padding:18px 20px}.checks p{font-size:14px;margin:5px 0}.foot{margin-top:28px;border-top:1px solid var(--line);padding-top:17px;font-size:12px}
+.foot p{margin:3px 0 8px}ul{margin:5px 0 0;padding-left:21px;font-size:14px}li{margin:4px 0}
+[hidden]{display:none!important}
+@media(max-width:840px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.power{gap:16px}.checks{grid-template-columns:1fr}}
+@media(max-width:580px){
+main{padding:18px 13px 40px}.intro{padding:20px 2px 10px}
+header{font-size:12px;padding:0 3px 13px}.intro p{font-size:14px}
+.cards{gap:8px}article{padding:14px 11px;border-radius:14px}article span{font-size:12px}article small{font-size:11px}article b{font-size:27px;margin-top:9px}
+.power{display:block;padding:14px 16px}.power strong{font-size:25px}.power p{margin-top:5px;font-size:13px}
+.switch{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.switch button{font-size:13px;padding:7px 3px}.filters button{padding:4px 7px;font-size:12px}
+.head,summary{display:block;padding:13px 14px}.head{padding:8px 14px}.head>span{display:none}
+.scenario{display:flex;align-items:baseline;justify-content:space-between;gap:7px;margin-bottom:5px}.scenario small{font-size:11px;text-align:right;flex-shrink:0;margin-left:0}
+.scenario strong{font-size:13px}.pair{font-size:13px}.pair span:first-child,.labels span:first-child{text-align:left}
+.detail{margin:0 14px;font-size:12px}.detail div{gap:5px;flex-wrap:wrap}.checks>div{padding:14px}h2{font-size:18px}
+}
+@media(prefers-color-scheme:dark){
+:root{--bg:#101716;--card:#172220;--ink:#edf5f2;--sub:#a8bcb5;--line:#2d3e39;--rail:#21312c;--tint:#18362f;--old:#85958e;--accent:#73dfba;--bar:#4dd4a8;--warn:#ffa376}
+}
+@media print{body{font-size:11px}.switch,.filters{display:none}article,details{break-inside:avoid}.panel{overflow:visible}.head,summary{padding:6px 12px}}
+</style>
+</head>
+<body><main>
+<header><span class="brand">Codex Native</span><span>1.0.0.51　→　1.0.0.52</span></header>
+<div class="intro">
+<h1>长会话的更新成本降了多少？</h1>
+<p>在同一台 Android 手机上，逐项复测 25 组负载。完整会话处理和单独的列表更新分开计时。下列倍数对应各自的本地处理步骤。</p>
+</div>
+<div class="cards"><article><span>4,000 行前台会话处理</span><b>22.15×</b><small>365.34 µs → 16.49 µs</small></article><article><span>4,000 行混合列表更新</span><b>159.47×</b><small>738.93 µs → 4.63 µs</small></article><article><span>运行环境标识读取</span><b>518.42×</b><small>35.90 ms → 69.24 µs</small></article><article><span>4,000 行后台收包</span><b>36.66×</b><small>228.80 µs → 6.24 µs</small></article></div>
+<div class="power"><strong>60 → 0 次</strong><p>两版聊天引擎在相同的就绪空闲状态下运行约 60.5 秒，记录实际执行的维护回调。运行中的任务仍保留超时和状态核对。这里没有测量整机电流或续航。</p></div>
+<h2>逐项对照</h2>
+<p>灰条代表旧版，绿条代表新版。同一行共用刻度，越短越好。点开任意一行查看工作量和 P95。</p>
+<nav class="switch" aria-label="指标">
+<button data-m="0" type="button" aria-pressed="true">ART 耗时</button>
+<button data-m="1" type="button" aria-pressed="false">ART CPU 时间</button>
+<button data-m="2" type="button" aria-pressed="false">JVM 分配量</button>
+</nav>
+<nav class="filters" aria-label="范围">
+<button data-filter="全部" type="button" aria-pressed="true">全部</button>
+<button data-filter="会话" type="button" aria-pressed="false">会话</button>
+<button data-filter="消息" type="button" aria-pressed="false">消息</button>
+<button data-filter="启动与文件" type="button" aria-pressed="false">启动与文件</button>
+<button data-filter="统计与传输" type="button" aria-pressed="false">统计与传输</button>
+</nav>
+<div class="panel">
+<div class="head"><span>场景与规模</span><div class="labels"><span>1.0.0.51</span><span>1.0.0.52</span><span id="measure">加速比</span></div></div>
+<details data-group="会话"><summary><div class="scenario">
+    <strong>前台收包与列表更新</strong><small>40 行历史消息</small></div><div class="pair m0">
+        <span class="old">25.78 µs</span><span class="new">20.88 µs</span>
+        <b class="gain">1.23×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:80.982%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">24.55 µs</span><span class="new">20.48 µs</span>
+        <b class="gain">1.20×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:83.412%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">5.70 KiB</span><span class="new">3.64 KiB</span>
+        <b class="gain">-36.1%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:63.913%"></i></div>
+        </div></summary>
+    <section class="detail"><p>从收到 JSON 到生成会话状态和列表投影，包含前后状态比较。 每批 128 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>1.15× – 1.24×</strong></div><div><span>ART 耗时 P95</span><strong>30.68 µs → 27.96 µs</strong></div><div><span>ART CPU P95</span><strong>30.64 µs → 27.07 µs</strong></div><div><span>JVM 分配 P95</span><strong>5.70 KiB → 3.64 KiB</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>前台收包与列表更新</strong><small>4,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">365.34 µs</span><span class="new">16.49 µs</span>
+        <b class="gain">22.15×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:4.515%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">328.06 µs</span><span class="new">16.13 µs</span>
+        <b class="gain">20.34×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:4.915%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">133.53 KiB</span><span class="new">3.77 KiB</span>
+        <b class="gain">-97.2%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.821%"></i></div>
+        </div></summary>
+    <section class="detail"><p>从收到 JSON 到生成会话状态和列表投影，包含前后状态比较。 每批 128 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>21.13× – 23.06×</strong></div><div><span>ART 耗时 P95</span><strong>475.55 µs → 22.52 µs</strong></div><div><span>ART CPU P95</span><strong>370.65 µs → 17.22 µs</strong></div><div><span>JVM 分配 P95</span><strong>133.53 KiB → 3.77 KiB</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>后台收包与返回前台</strong><small>40 行历史消息</small></div><div class="pair m0">
+        <span class="old">18.94 µs</span><span class="new">5.23 µs</span>
+        <b class="gain">3.62×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:27.598%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">18.85 µs</span><span class="new">5.25 µs</span>
+        <b class="gain">3.59×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:27.843%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">5.05 KiB</span><span class="new">1.96 KiB</span>
+        <b class="gain">-61.1%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:38.888%"></i></div>
+        </div></summary>
+    <section class="detail"><p>后台照常应用事件，计入回到前台时生成最终可见列表的开销。 每批 128 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>3.36× – 3.80×</strong></div><div><span>ART 耗时 P95</span><strong>21.42 µs → 5.50 µs</strong></div><div><span>ART CPU P95</span><strong>19.63 µs → 5.44 µs</strong></div><div><span>JVM 分配 P95</span><strong>5.05 KiB → 1.96 KiB</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>后台收包与返回前台</strong><small>4,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">228.80 µs</span><span class="new">6.24 µs</span>
+        <b class="gain">36.66×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.728%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">217.54 µs</span><span class="new">6.21 µs</span>
+        <b class="gain">35.01×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.856%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">84.78 KiB</span><span class="new">2.09 KiB</span>
+        <b class="gain">-97.5%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.461%"></i></div>
+        </div></summary>
+    <section class="detail"><p>后台照常应用事件，计入回到前台时生成最终可见列表的开销。 每批 128 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>35.05× – 37.90×</strong></div><div><span>ART 耗时 P95</span><strong>309.62 µs → 10.70 µs</strong></div><div><span>ART CPU P95</span><strong>236.97 µs → 10.74 µs</strong></div><div><span>JVM 分配 P95</span><strong>84.78 KiB → 2.09 KiB</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>连续思考通知</strong><small>40 行历史消息</small></div><div class="pair m0">
+        <span class="old">12.08 µs</span><span class="new">3.57 µs</span>
+        <b class="gain">3.38×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:29.549%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">11.59 µs</span><span class="new">3.56 µs</span>
+        <b class="gain">3.26×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:30.718%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">2.80 KiB</span><span class="new">1.84 KiB</span>
+        <b class="gain">-34.6%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:65.438%"></i></div>
+        </div></summary>
+    <section class="detail"><p>检查重复通知能更新活动时间，保留正确的当前进度。 每批 256 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>3.20× – 3.63×</strong></div><div><span>ART 耗时 P95</span><strong>13.47 µs → 4.33 µs</strong></div><div><span>ART CPU P95</span><strong>12.62 µs → 3.76 µs</strong></div><div><span>JVM 分配 P95</span><strong>2.80 KiB → 1.84 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>追加助手回复</strong><small>40 行历史消息</small></div><div class="pair m0">
+        <span class="old">11.69 µs</span><span class="new">7.54 µs</span>
+        <b class="gain">1.55×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:64.530%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">11.67 µs</span><span class="new">7.40 µs</span>
+        <b class="gain">1.58×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:63.417%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">3.59 KiB</span><span class="new">2.56 KiB</span>
+        <b class="gain">-28.7%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:71.265%"></i></div>
+        </div></summary>
+    <section class="detail"><p>追加不同的文本段，生成不可变消息快照并与上一帧比较。 每批 192 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>1.46× – 1.56×</strong></div><div><span>ART 耗时 P95</span><strong>19.31 µs → 10.64 µs</strong></div><div><span>ART CPU P95</span><strong>17.09 µs → 8.18 µs</strong></div><div><span>JVM 分配 P95</span><strong>3.59 KiB → 2.56 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>追加助手回复</strong><small>400 行历史消息</small></div><div class="pair m0">
+        <span class="old">29.16 µs</span><span class="new">6.23 µs</span>
+        <b class="gain">4.68×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:21.357%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">28.93 µs</span><span class="new">6.24 µs</span>
+        <b class="gain">4.64×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:21.566%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">12.33 KiB</span><span class="new">2.56 KiB</span>
+        <b class="gain">-79.3%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:20.741%"></i></div>
+        </div></summary>
+    <section class="detail"><p>追加不同的文本段，生成不可变消息快照并与上一帧比较。 每批 192 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>4.58× – 4.80×</strong></div><div><span>ART 耗时 P95</span><strong>32.62 µs → 6.82 µs</strong></div><div><span>ART CPU P95</span><strong>32.32 µs → 6.68 µs</strong></div><div><span>JVM 分配 P95</span><strong>12.33 KiB → 2.56 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>追加助手回复</strong><small>4,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">218.70 µs</span><span class="new">5.58 µs</span>
+        <b class="gain">39.17×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.553%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">193.46 µs</span><span class="new">5.60 µs</span>
+        <b class="gain">34.57×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.893%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">82.92 KiB</span><span class="new">2.56 KiB</span>
+        <b class="gain">-96.9%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:3.084%"></i></div>
+        </div></summary>
+    <section class="detail"><p>追加不同的文本段，生成不可变消息快照并与上一帧比较。 每批 192 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>37.45× – 42.22×</strong></div><div><span>ART 耗时 P95</span><strong>278.17 µs → 6.15 µs</strong></div><div><span>ART CPU P95</span><strong>210.15 µs → 6.09 µs</strong></div><div><span>JVM 分配 P95</span><strong>82.92 KiB → 2.56 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>追加助手回复</strong><small>10,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">546.66 µs</span><span class="new">5.46 µs</span>
+        <b class="gain">100.05×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.000%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">492.67 µs</span><span class="new">5.47 µs</span>
+        <b class="gain">90.08×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.110%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">245.74 KiB</span><span class="new">2.56 KiB</span>
+        <b class="gain">-99.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.041%"></i></div>
+        </div></summary>
+    <section class="detail"><p>追加不同的文本段，生成不可变消息快照并与上一帧比较。 每批 192 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>95.81× – 102.53×</strong></div><div><span>ART 耗时 P95</span><strong>640.93 µs → 8.03 µs</strong></div><div><span>ART CPU P95</span><strong>514.38 µs → 7.88 µs</strong></div><div><span>JVM 分配 P95</span><strong>245.74 KiB → 2.56 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>追加终端输出</strong><small>4,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">218.59 µs</span><span class="new">5.92 µs</span>
+        <b class="gain">36.95×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.707%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">197.71 µs</span><span class="new">5.90 µs</span>
+        <b class="gain">33.50×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:2.985%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">82.88 KiB</span><span class="new">2.55 KiB</span>
+        <b class="gain">-96.9%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:3.082%"></i></div>
+        </div></summary>
+    <section class="detail"><p>追加命令输出，比较前后快照。 每批 192 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>36.90× – 38.28×</strong></div><div><span>ART 耗时 P95</span><strong>238.47 µs → 8.65 µs</strong></div><div><span>ART CPU P95</span><strong>206.50 µs → 8.51 µs</strong></div><div><span>JVM 分配 P95</span><strong>82.88 KiB → 2.55 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>含命令折叠的列表更新</strong><small>40 行历史消息</small></div><div class="pair m0">
+        <span class="old">22.09 µs</span><span class="new">7.30 µs</span>
+        <b class="gain">3.02×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:33.061%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">22.03 µs</span><span class="new">7.19 µs</span>
+        <b class="gain">3.06×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:32.656%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">3.47 KiB</span><span class="new">1.22 KiB</span>
+        <b class="gain">-65.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:35.006%"></i></div>
+        </div></summary>
+    <section class="detail"><p>每 8 行包含 4 条命令。计入消息快照、比较和命令分组，未创建 Android 视图。 每批 96 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>2.58× – 3.29×</strong></div><div><span>ART 耗时 P95</span><strong>34.40 µs → 8.09 µs</strong></div><div><span>ART CPU P95</span><strong>31.23 µs → 7.93 µs</strong></div><div><span>JVM 分配 P95</span><strong>3.47 KiB → 1.22 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>含命令折叠的列表更新</strong><small>400 行历史消息</small></div><div class="pair m0">
+        <span class="old">86.01 µs</span><span class="new">5.46 µs</span>
+        <b class="gain">15.74×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:6.354%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">71.19 µs</span><span class="new">5.51 µs</span>
+        <b class="gain">12.93×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:7.735%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">24.26 KiB</span><span class="new">1.22 KiB</span>
+        <b class="gain">-95.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:5.014%"></i></div>
+        </div></summary>
+    <section class="detail"><p>每 8 行包含 4 条命令。计入消息快照、比较和命令分组，未创建 Android 视图。 每批 96 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>15.04× – 16.52×</strong></div><div><span>ART 耗时 P95</span><strong>124.41 µs → 5.86 µs</strong></div><div><span>ART CPU P95</span><strong>94.47 µs → 5.85 µs</strong></div><div><span>JVM 分配 P95</span><strong>24.26 KiB → 1.22 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>含命令折叠的列表更新</strong><small>4,000 行历史消息</small></div><div class="pair m0">
+        <span class="old">738.93 µs</span><span class="new">4.63 µs</span>
+        <b class="gain">159.47×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.627%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">612.79 µs</span><span class="new">4.66 µs</span>
+        <b class="gain">131.42×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.761%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">184.92 KiB</span><span class="new">1.20 KiB</span>
+        <b class="gain">-99.4%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.649%"></i></div>
+        </div></summary>
+    <section class="detail"><p>每 8 行包含 4 条命令。计入消息快照、比较和命令分组，未创建 Android 视图。 每批 96 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>126.19× – 167.95×</strong></div><div><span>ART 耗时 P95</span><strong>1.01 ms → 4.89 µs</strong></div><div><span>ART CPU P95</span><strong>652.10 µs → 4.91 µs</strong></div><div><span>JVM 分配 P95</span><strong>184.92 KiB → 1.22 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>合并相邻图片</strong><small>32 条图片记录</small></div><div class="pair m0">
+        <span class="old">523.46 µs</span><span class="new">79.06 µs</span>
+        <b class="gain">6.62×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:15.104%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">527.45 µs</span><span class="new">81.72 µs</span>
+        <b class="gain">6.45×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:15.493%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">29.12 KiB</span><span class="new">4.96 KiB</span>
+        <b class="gain">-83.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:17.038%"></i></div>
+        </div></summary>
+    <section class="detail"><p>一次合并同一轮中相邻的图片记录，不解码像素。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>6.53× – 6.76×</strong></div><div><span>ART 耗时 P95</span><strong>549.64 µs → 89.38 µs</strong></div><div><span>ART CPU P95</span><strong>555.94 µs → 93.18 µs</strong></div><div><span>JVM 分配 P95</span><strong>29.12 KiB → 5.16 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>合并相邻图片</strong><small>256 条图片记录</small></div><div class="pair m0">
+        <span class="old">3.78 ms</span><span class="new">442.68 µs</span>
+        <b class="gain">8.53×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:11.719%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">3.75 ms</span><span class="new">443.54 µs</span>
+        <b class="gain">8.46×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:11.822%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">851.18 KiB</span><span class="new">33.68 KiB</span>
+        <b class="gain">-96.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:3.957%"></i></div>
+        </div></summary>
+    <section class="detail"><p>一次合并同一轮中相邻的图片记录，不解码像素。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>8.43× – 8.66×</strong></div><div><span>ART 耗时 P95</span><strong>4.43 ms → 661.04 µs</strong></div><div><span>ART CPU P95</span><strong>3.93 ms → 664.17 µs</strong></div><div><span>JVM 分配 P95</span><strong>851.18 KiB → 33.70 KiB</strong></div></section></details><details data-group="消息"><summary><div class="scenario">
+    <strong>合并相邻图片</strong><small>1,024 条图片记录</small></div><div class="pair m0">
+        <span class="old">31.65 ms</span><span class="new">1.12 ms</span>
+        <b class="gain">28.32×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:3.532%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">29.22 ms</span><span class="new">1.11 ms</span>
+        <b class="gain">26.28×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:3.805%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">11.58 MiB</span><span class="new">129.56 KiB</span>
+        <b class="gain">-98.9%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.093%"></i></div>
+        </div></summary>
+    <section class="detail"><p>一次合并同一轮中相邻的图片记录，不解码像素。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>26.78× – 29.93×</strong></div><div><span>ART 耗时 P95</span><strong>34.06 ms → 1.23 ms</strong></div><div><span>ART CPU P95</span><strong>30.26 ms → 1.17 ms</strong></div><div><span>JVM 分配 P95</span><strong>11.58 MiB → 129.58 KiB</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>修改会话标题</strong><small>40 个会话</small></div><div class="pair m0">
+        <span class="old">13.10 µs</span><span class="new">2.50 µs</span>
+        <b class="gain">5.23×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:19.111%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">11.82 µs</span><span class="new">2.52 µs</span>
+        <b class="gain">4.68×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:21.361%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">1.76 KiB</span><span class="new">322 B</span>
+        <b class="gain">-82.1%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:17.875%"></i></div>
+        </div></summary>
+    <section class="detail"><p>保留原有置顶顺序和时间排序，仅测历史列表的本地变更。 每批 64 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>4.87× – 5.33×</strong></div><div><span>ART 耗时 P95</span><strong>25.53 µs → 2.66 µs</strong></div><div><span>ART CPU P95</span><strong>20.44 µs → 2.71 µs</strong></div><div><span>JVM 分配 P95</span><strong>1.76 KiB → 322 B</strong></div></section></details><details data-group="会话"><summary><div class="scenario">
+    <strong>修改会话标题</strong><small>1,000 个会话</small></div><div class="pair m0">
+        <span class="old">181.24 µs</span><span class="new">2.71 µs</span>
+        <b class="gain">67.00×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.493%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">179.74 µs</span><span class="new">2.75 µs</span>
+        <b class="gain">65.36×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.530%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">33.77 KiB</span><span class="new">477 B</span>
+        <b class="gain">-98.6%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:1.380%"></i></div>
+        </div></summary>
+    <section class="detail"><p>保留原有置顶顺序和时间排序，仅测历史列表的本地变更。 每批 64 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>65.52× – 70.78×</strong></div><div><span>ART 耗时 P95</span><strong>276.08 µs → 3.31 µs</strong></div><div><span>ART CPU P95</span><strong>183.31 µs → 3.11 µs</strong></div><div><span>JVM 分配 P95</span><strong>33.77 KiB → 477 B</strong></div></section></details><details data-group="启动与文件"><summary><div class="scenario">
+    <strong>读取运行环境标识</strong><small>1.39 MiB 清单</small></div><div class="pair m0">
+        <span class="old">35.90 ms</span><span class="new">69.24 µs</span>
+        <b class="gain">518.42×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.193%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">26.88 ms</span><span class="new">71.04 µs</span>
+        <b class="gain">378.31×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.264%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">18.01 MiB</span><span class="new">3.64 KiB</span>
+        <b class="gain">-99.98%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:0.020%"></i></div>
+        </div></summary>
+    <section class="detail"><p>从相同 APK 提取本地文件再计时。旧版读取完整清单并算摘要，新版读取签名包中的 274 字节标识。未计入窗口创建、CLI 启动和首次安装解包。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>490.88× – 570.69×</strong></div><div><span>ART 耗时 P95</span><strong>56.83 ms → 94.01 µs</strong></div><div><span>ART CPU P95</span><strong>30.43 ms → 95.31 µs</strong></div><div><span>JVM 分配 P95</span><strong>18.01 MiB → 3.64 KiB</strong></div></section></details><details data-group="启动与文件"><summary><div class="scenario">
+    <strong>目录排序</strong><small>40 个目录项</small></div><div class="pair m0">
+        <span class="old">447.68 µs</span><span class="new">424.45 µs</span>
+        <b class="gain">1.05×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:94.811%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">449.92 µs</span><span class="new">426.46 µs</span>
+        <b class="gain">1.06×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:94.785%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">108.14 KiB</span><span class="new">90.57 KiB</span>
+        <b class="gain">-16.2%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:83.752%"></i></div>
+        </div></summary>
+    <section class="detail"><p>中英文混合名称，包含文件夹及数字。排除存储读取时间。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>1.03× – 1.10×</strong></div><div><span>ART 耗时 P95</span><strong>496.77 µs → 505.62 µs</strong></div><div><span>ART CPU P95</span><strong>499.27 µs → 471.62 µs</strong></div><div><span>JVM 分配 P95</span><strong>108.14 KiB → 90.57 KiB</strong></div></section></details><details data-group="启动与文件"><summary><div class="scenario">
+    <strong>目录排序</strong><small>1,000 个目录项</small></div><div class="pair m0">
+        <span class="old">4.26 ms</span><span class="new">2.55 ms</span>
+        <b class="gain">1.67×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:59.973%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">4.13 ms</span><span class="new">2.48 ms</span>
+        <b class="gain">1.66×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:60.100%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">6.75 MiB</span><span class="new">5.72 MiB</span>
+        <b class="gain">-15.2%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:84.786%"></i></div>
+        </div></summary>
+    <section class="detail"><p>中英文混合名称，包含文件夹及数字。排除存储读取时间。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>1.55× – 1.72×</strong></div><div><span>ART 耗时 P95</span><strong>6.64 ms → 3.31 ms</strong></div><div><span>ART CPU P95</span><strong>5.27 ms → 3.29 ms</strong></div><div><span>JVM 分配 P95</span><strong>6.75 MiB → 5.72 MiB</strong></div></section></details><details data-group="启动与文件"><summary><div class="scenario">
+    <strong>目录排序</strong><small>4,000 个目录项</small></div><div class="pair m0">
+        <span class="old">14.86 ms</span><span class="new">5.89 ms</span>
+        <b class="gain">2.52×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:39.671%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">14.54 ms</span><span class="new">5.74 ms</span>
+        <b class="gain">2.53×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:39.483%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">36.75 MiB</span><span class="new">31.23 MiB</span>
+        <b class="gain">-15.0%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:84.979%"></i></div>
+        </div></summary>
+    <section class="detail"><p>中英文混合名称，包含文件夹及数字。排除存储读取时间。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>2.44× – 2.61×</strong></div><div><span>ART 耗时 P95</span><strong>18.80 ms → 8.54 ms</strong></div><div><span>ART CPU P95</span><strong>15.29 ms → 6.25 ms</strong></div><div><span>JVM 分配 P95</span><strong>36.75 MiB → 31.23 MiB</strong></div></section></details><details data-group="统计与传输"><summary><div class="scenario">
+    <strong>扫描历史用量</strong><small>64 轮任务</small></div><div class="pair m0">
+        <span class="old">35.86 ms</span><span class="new">6.35 ms</span>
+        <b class="gain">5.65×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:17.697%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">30.36 ms</span><span class="new">6.29 ms</span>
+        <b class="gain">4.82×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:20.733%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">10.85 MiB</span><span class="new">801.27 KiB</span>
+        <b class="gain">-92.8%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:7.212%"></i></div>
+        </div></summary>
+    <section class="detail"><p>每次完整扫描含 5,120 条无关事件的合成日志，不读历史索引，不计 SQLite 写入。 每批 1 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>5.51× – 7.11×</strong></div><div><span>ART 耗时 P95</span><strong>63.54 ms → 10.39 ms</strong></div><div><span>ART CPU P95</span><strong>33.40 ms → 6.45 ms</strong></div><div><span>JVM 分配 P95</span><strong>10.85 MiB → 801.27 KiB</strong></div></section></details><details data-group="统计与传输"><summary><div class="scenario">
+    <strong>格式化用量与时长</strong><small>1,000 次格式化</small></div><div class="pair m0">
+        <span class="old">7.95 µs</span><span class="new">2.31 µs</span>
+        <b class="gain">3.44×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:29.051%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">7.01 µs</span><span class="new">2.30 µs</span>
+        <b class="gain">3.05×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:32.831%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">1.68 KiB</span><span class="new">437 B</span>
+        <b class="gain">-74.5%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:25.465%"></i></div>
+        </div></summary>
+    <section class="detail"><p>包括 Token 数字分组和毫秒转换。 每批 1000 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>3.19× – 4.96×</strong></div><div><span>ART 耗时 P95</span><strong>16.40 µs → 3.68 µs</strong></div><div><span>ART CPU P95</span><strong>8.16 µs → 2.60 µs</strong></div><div><span>JVM 分配 P95</span><strong>1.68 KiB → 437 B</strong></div></section></details><details data-group="统计与传输"><summary><div class="scenario">
+    <strong>BPS 流式事件分行</strong><small>1,024 条 SSE 事件</small></div><div class="pair m0">
+        <span class="old">4.03 µs</span><span class="new">1.16 µs</span>
+        <b class="gain">3.47×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:28.782%"></i></div>
+        </div><div class="pair m1">
+        <span class="old">4.02 µs</span><span class="new">1.16 µs</span>
+        <b class="gain">3.47×</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:28.856%"></i></div>
+        </div><div class="pair m2">
+        <span class="old">1.16 KiB</span><span class="new">419 B</span>
+        <b class="gain">-64.9%</b>
+        <div class="rails"><i style="width:100.000%"></i><i style="width:35.087%"></i></div>
+        </div></summary>
+    <section class="detail"><p>每个事件包含多行 UTF-8 文本与 CRLF。排除网络和后续模型推理。 每批 1024 次操作。</p>
+    <div><span>各轮耗时加速比</span><strong>3.40× – 3.51×</strong></div><div><span>ART 耗时 P95</span><strong>4.27 µs → 1.19 µs</strong></div><div><span>ART CPU P95</span><strong>4.13 µs → 1.18 µs</strong></div><div><span>JVM 分配 P95</span><strong>1.16 KiB → 419 B</strong></div></section></details>
+</div>
+<h2>结果怎么读</h2>
+<div class="checks">
+<div><h3>相同输入，轮换执行顺序</h3><p>两版使用相同的测试驱动，分别编译实际生产代码。Android API 37，SM8950，逻辑 CPU 3。每轮预热 8 批，记录 11 批，4 轮交替先后。每版每项有 44 个批次均值。中位数代表典型成本，P95 反映批次间的高位波动。</p><p>ART 提供实际耗时和线程 CPU 时间，分配字节数来自同机 HotSpot 的当前线程计数。</p></div>
+<div><h3>范围和限制</h3><p>启动标识只占冷启动的一部分。列表更新止于数据投影，未计入实际视图绘制。后台收包计入返回前台的最终同步。</p><p>这些测试无法推导整款应用的统一加速倍数、屏幕帧率、云端推理速度或实际电池续航。测试不读取用户的账号和聊天记录。</p></div>
+</div>
+<h2>1.0.0.52 发布包的验证记录</h2>
+<ul>
+<li>同一运行时内，前后两版的输出摘要一致。内置 CLI 与本地模拟服务的 11 项检查全部通过。</li>
+<li>新版 2,432 项 JVM 测试中有 2,419 项通过。13 项因 Android 拒绝创建硬链接而失败，均能在原版复现。</li>
+<li>已核对包名、原签名、非调试 Release、16 KiB 对齐和完整运行环境。未在当前宿主手机上安装或实测升级。</li>
+</ul>
+<div class="foot"><p>Codex Native　·　Android ARM64　·　1.0.0.52　·　versionCode 150</p><p>本页可离线打开。源数据、计算方法和复现脚本见随附实验包。</p></div>
+</main>
+<script>
+const controls = (selector, update) => {
+  const items = Array.from(document.querySelectorAll(selector));
+  items.forEach(item => item.addEventListener('click', () => {
+    items.forEach(other => other.setAttribute('aria-pressed', String(other === item)));
+    update(item);
+  }));
+};
+controls('[data-m]', item => {
+  document.documentElement.dataset.metric = item.dataset.m;
+  document.getElementById('measure').textContent = item.dataset.m === '2' ? '变化' : '加速比';
+});
+controls('[data-filter]', item => {
+  document.querySelectorAll('details[data-group]').forEach(row => {
+    row.hidden = item.dataset.filter !== '全部' && row.dataset.group !== item.dataset.filter;
+  });
+});
+</script>
+</body>
+</html>

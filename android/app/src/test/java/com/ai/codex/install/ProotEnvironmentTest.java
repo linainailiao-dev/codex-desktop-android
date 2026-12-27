@@ -102,13 +102,16 @@ public class ProotEnvironmentTest {
     }
     @Test public void hangingAndFloodingSubprocessesAreBounded() throws Exception {
         long start = System.nanoTime();
-        assertFalse(ProotEnvironment.run(new ProcessBuilder("/usr/bin/python3", "-c", "import time; time.sleep(30)"), 100).passed);
+        assertFalse(ProotEnvironment.run(new ProcessBuilder(HostPrograms.python(), "-c", "import time; time.sleep(30)"), 100).passed);
         assertTrue(System.nanoTime()-start < TimeUnit.SECONDS.toNanos(3));
-        assertFalse(ProotEnvironment.run(new ProcessBuilder("/usr/bin/python3", "-c", "print('x'*20000)"), 2000).passed);
+        assertFalse(ProotEnvironment.run(new ProcessBuilder(HostPrograms.python(), "-c", "print('x'*20000)"), 2000).passed);
     }
     @Test public void nestedShellProbeHasNoExternalTaskOrWriteSideEffect() throws Exception {
-        ProotEnvironment.Probe result = ProotEnvironment.run(new ProcessBuilder("/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
-            "/bin/sh", "-c", ProotEnvironment.SCRIPT), 2000);
+        String env = HostPrograms.env();
+        // The target guest has /usr/bin/env. Android's host provides the same utility in /system/bin.
+        String probe = ProotEnvironment.SCRIPT.replace("/usr/bin/env", env);
+        ProotEnvironment.Probe result = ProotEnvironment.run(new ProcessBuilder(env, "-i", "PATH=/usr/bin:/bin",
+            "/bin/sh", "-c", probe), 2000);
         assertTrue(result.passed); assertFalse(result.accelerated);
     }
 }

@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.provider.Model;
+
 import android.graphics.Rect;
 import android.os.Build;
 import android.text.TextUtils;
@@ -167,7 +169,7 @@ final class ModelPicker extends FrameLayout {
         effortLabel.setIncludeFontPadding(!wrap);
     }
 
-    private static String display(ChatSession.Model model) {
+    private static String display(Model model) {
         String name = model.name().isBlank() ? model.id() : model.name();
         return name.replaceFirst("(?i)^gpt-(\\d+(?:\\.\\d+)?)-", "GPT-$1 ");
     }
@@ -404,7 +406,7 @@ final class ModelPicker extends FrameLayout {
         back.setBackground(ui.ripple(0, 11));
         back.setOnClickListener(v -> showControls());
         list.addView(back, -1, -2);
-        ChatSession.Model recommended = null;
+        Model recommended = null;
         for (var model : state.models()) if (model.preferred()) { recommended = model; break; }
         if (recommended != null) addChoice(list, recommended, true, state.model().isEmpty());
         var current = state.currentModel();
@@ -425,7 +427,7 @@ final class ModelPicker extends FrameLayout {
         });
     }
 
-    private View addChoice(LinearLayout list, ChatSession.Model model, boolean recommended, boolean selected) {
+    private View addChoice(LinearLayout list, Model model, boolean recommended, boolean selected) {
         var row = ui.row();
         row.setMinimumHeight(ui.dp(42));
         row.setBackground(ui.ripple(0, 11));

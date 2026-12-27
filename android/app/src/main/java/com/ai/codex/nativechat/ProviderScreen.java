@@ -1,6 +1,11 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.ProviderProfiles.*;
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ProviderJson;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+
+import static com.ai.codex.nativechat.provider.ProviderProfiles.*;
 
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -399,7 +404,7 @@ final class ProviderScreen {
             page.note(state.settings().status(), state.settings().failed());
     }
 
-    private void defaultModel(Entry item, List<ChatSession.Model> models, String configured) {
+    private void defaultModel(Entry item, List<Model> models, String configured) {
         if (writing || !canModify() || !active(item)) return;
         int offset = item.api() ? 0 : 1;
         var labels = new String[models.size() + offset];

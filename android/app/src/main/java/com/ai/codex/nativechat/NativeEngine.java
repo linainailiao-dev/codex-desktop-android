@@ -1,5 +1,21 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatImage;
+import com.ai.codex.nativechat.provider.BpsBridge;
+import com.ai.codex.nativechat.provider.BpsClient;
+import com.ai.codex.nativechat.provider.BpsGrant;
+import com.ai.codex.nativechat.provider.ModelSelectionStore;
+import com.ai.codex.nativechat.provider.ProviderDiscovery;
+import com.ai.codex.nativechat.provider.ProviderHttp;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.provider.ProviderRuntime;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+import com.ai.codex.nativechat.provider.ProviderStore;
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.transport.AppServer;
+import com.ai.codex.nativechat.usage.Sub2Usage;
+import com.ai.codex.nativechat.usage.UsageStore;
+
 import android.content.Context;
 import android.os.Environment;
 import android.os.Handler;
@@ -10,6 +26,7 @@ import com.ai.codex.CodexDeviceFeatures;
 import com.ai.codex.RuntimeLease;
 import com.ai.codex.NativeStartup;
 import com.ai.codex.phone.PhoneControl;
+import com.ai.codex.scheduling.DeadlineAlarm;
 import com.ai.codex.picker.PickerStorage;
 import com.ai.codex.termux.TermuxRuntime;
 import java.io.File;
@@ -41,7 +58,8 @@ final class NativeEngine {
     private ProviderStore store;
     private ModelSelectionStore selections;
     private volatile long generation;
-    private boolean monitoring, connecting;
+    private final DeadlineAlarm alarm = new DeadlineAlarm(worker, SystemClock::elapsedRealtime, this::checkDeadlines);
+    private boolean visible = true, connecting;
     private AppServer server;
     private BpsBridge direct;
     private ChatWorkspace sessions;
@@ -56,6 +74,7 @@ final class NativeEngine {
             publish();
         }));
         worker.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        worker.setRemoveOnCancelPolicy(true);
     }
 
     void start() {
@@ -222,6 +241,7 @@ final class NativeEngine {
     private void launch(ProviderProfiles.State target, ChatSession.State prior) { launch(target, prior, null); }
 
     private void launch(ProviderProfiles.State target, ChatSession.State prior, ProviderProfiles.Choice resume) {
+        alarm.cancel();
         edits.reset();
         long epoch = ++generation;
         if (direct != null) { direct.close(); direct = null; }
@@ -310,17 +330,6 @@ final class NativeEngine {
             server.start();
             sessions.current.connect(prior, resume);
             publish();
-            if (monitoring) return;
-            monitoring = true;
-            worker.scheduleWithFixedDelay(() -> {
-                if (finished || closing) return;
-                try {
-                    boolean changed = sessions.checkTimeouts();
-                    if (sessions.checkProgress() || changed) publish();
-                } catch (RuntimeException failure) {
-                    finish("无法确认 Codex 的工作状态，请重新连接后检查历史记录。");
-                }
-            }, 1, 1, TimeUnit.SECONDS);
         } catch (Exception failure) {
             if (!profiles.active().primary()) recoverProvider();
             else finish("无法启动内嵌 Codex CLI。请检查安装完整性，或从桌面版重新初始化。");
@@ -335,9 +344,9 @@ final class NativeEngine {
             worker.execute(() -> {
                 try {
                     if (finished || epoch != generation) return;
-                    sessions.receive(line);
+                    boolean changed = sessions.receive(line, visible);
                     if (closing && !sessions.working()) finish("");
-                    else publish();
+                    else if (changed) publish();
                 } catch (Exception invalid) {
                     finish("本地 Codex 返回了无法识别的响应，请重新连接。");
                 } finally { capacity.release(cost); }
@@ -372,13 +381,41 @@ final class NativeEngine {
         });
     }
 
+    void visible(boolean shown) {
+        post(() -> {
+            if (visible == shown || closing) return;
+            visible = shown;
+            if (sessions == null || sessions.current == null) return;
+            if (shown) publish();
+            else {
+                alarm.cancel();
+                alarm.arm(sessions.nextDeadline(false));
+            }
+        });
+    }
+
+    private void checkDeadlines() {
+        if (finished || closing) return;
+        try {
+            boolean changed = sessions.checkTimeouts();
+            if (sessions.checkProgress() || changed) publish();
+            else alarm.arm(sessions.nextDeadline(visible));
+        } catch (RuntimeException failure) {
+            finish("无法确认 Codex 的工作状态，请重新连接后检查历史记录。");
+        }
+    }
+
     private void publish() {
         if (scheduled || finished || closing) return;
         scheduled = true;
         // At most one snapshot per burst. Token arrival does not dictate view layout frequency.
-        worker.schedule(() -> {
-            scheduled = false;
-            if (finished || closing) return;
+        worker.schedule(this::publishState, 40, TimeUnit.MILLISECONDS);
+    }
+
+    private void publishState() {
+        scheduled = false;
+        if (finished || closing) return;
+        try {
             ChatSession.State next = sessions.current.state();
             if (next.phase() == ChatSession.Phase.FAILED && !sessions.hasBackgroundWork()) {
                 if (connecting && !next.profiles().active().primary()) recoverProvider();
@@ -386,8 +423,12 @@ final class NativeEngine {
                 return;
             }
             if (next.phase() != ChatSession.Phase.CONNECTING) connecting = false;
+            alarm.arm(sessions.nextDeadline(visible));
             deliver(next);
-        }, 40, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException invalidState) {
+            // Scheduled executors silently capture callback failures. Do not strand a live task.
+            finish("无法读取本地会话状态，请重新连接后检查历史记录。");
+        }
     }
 
     private void deliver(ChatSession.State next) {
@@ -412,6 +453,7 @@ final class NativeEngine {
         post(() -> {
             if (closing) return;
             closing = true;
+            alarm.cancel();
             if (sessions != null && sessions.working()) {
                 sessions.stopAll();
                 worker.schedule(() -> finish(""), 3, TimeUnit.SECONDS);
@@ -423,6 +465,7 @@ final class NativeEngine {
         if (finished) return;
         finished = true;
         retired = true;
+        alarm.cancel();
         if (server != null) server.close();
         if (direct != null) { direct.close(); direct = null; }
         edits.close();

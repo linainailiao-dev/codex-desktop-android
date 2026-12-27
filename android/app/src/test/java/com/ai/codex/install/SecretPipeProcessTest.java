@@ -8,7 +8,7 @@ import static org.junit.Assert.*;
 
 public class SecretPipeProcessTest {
     private static ProcessBuilder python(String program) {
-        ProcessBuilder builder=new ProcessBuilder("/usr/bin/python3","-c",program);
+        ProcessBuilder builder=new ProcessBuilder(HostPrograms.python(),"-c",program);
         builder.environment().clear(); builder.environment().put("PATH","/usr/bin:/bin"); return builder;
     }
     @Test public void transfersOnlyThroughStdinAndErasesOwnedArray() throws Exception {

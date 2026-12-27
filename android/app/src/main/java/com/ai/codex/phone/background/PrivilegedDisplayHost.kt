@@ -39,7 +39,7 @@ internal data class HostedRelease(val owner: String, val neverCreated: Boolean, 
  * Every display belongs to this process: if the App cannot confirm a release it disconnects the
  * channel, and the system reclaims whatever this process still holds when it exits.
  */
-internal class PrivilegedDisplayHost(private val context: Context) {
+internal class PrivilegedDisplayHost(private val context: Context, private val rootPipe: Boolean = false) {
     val peerInstance: String = java.util.UUID.randomUUID().toString()
     private val trees = PrivilegedTreeAccess(context)
     private val legacy = PrivilegedDisplayCore(context, trees)
@@ -47,6 +47,15 @@ internal class PrivilegedDisplayHost(private val context: Context) {
 
     fun handle(request: Bundle): Bundle {
         val op = request.get(Proto.OP) as? String ?: return failure("invalidArguments")
+        if (op == Proto.OP_LIVE_SCREEN) {
+            if (!rootPipe || android.os.Process.myUid() != 0) return failure("rootRequired")
+            scopes.enterGlobal()?.let { return failure(it) }
+            return try {
+                if (legacy.hasResources() || !trees.ready()) failure("busy")
+                else SkydiveRoot.perform(context, trees, request)
+            } catch (_: Throwable) { failure("screenUnavailable") }
+            finally { scopes.leaveGlobal() }
+        }
         if (op == Proto.OP_PROBE) return legacy.handle(request).apply {
             if (get(Proto.OK) == true) { putInt(Proto.OWNER_SCOPE_VERSION, 1); putInt(Proto.SCOPE_LIMIT, 3) }
         }

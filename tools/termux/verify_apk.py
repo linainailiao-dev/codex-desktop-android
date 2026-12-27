@@ -14,6 +14,7 @@ def digest(archive, name):
 IMAGE = 'assets/phone-runtime/codex-phone-rootfs.tgz'
 DESKTOP = 'assets/desktop-client/client.tgz'
 PAYLOAD = 'assets/termux-runtime/runtime.tgz'
+IDENTITY = 'assets/termux-runtime/identity.json'
 
 
 def check_native_assets(names):
@@ -24,14 +25,23 @@ def check_native_assets(names):
     if not allowed.issubset(names):
         raise ValueError('Incomplete native full APK runtime assets')
     for name in names:
-        if name in allowed or not name.startswith('assets/') or name.endswith('/'):
+        if name == IDENTITY or name in allowed or not name.startswith('assets/') or name.endswith('/'):
             continue
         if (name.startswith(('assets/termux-runtime/', 'assets/phone-runtime/', 'assets/desktop-client/'))
                 or name.lower().endswith(('.tgz', '.tar', '.tar.gz', '.tar.zst', '.tar.xz', '.deb', '.asar', '.zip'))):
             raise ValueError('Unexpected payload in native full APK: ' + name)
 
 
-def verify(path, full=False, hotfix_base=None, native_full=False):
+def check_identity(header, manifest, inventory_bytes):
+    expected = {key: manifest[key] for key in
+                ('schema', 'architecture', 'codexVersion', 'sourceRoot', 'prefixRelocation')}
+    expected.update(manifestBytes=len(inventory_bytes),
+                    manifestSha256=hashlib.sha256(inventory_bytes).hexdigest())
+    if json.loads(header) != expected:
+        raise ValueError('Termux startup identity differs from signed inventory')
+
+
+def verify(path, full=False, hotfix_base=None, native_full=False, require_identity=False):
     if sum(map(bool, (full, native_full, hotfix_base))) > 1:
         raise ValueError('Select exactly one full or hotfix package type')
     if hotfix_base:
@@ -45,7 +55,14 @@ def verify(path, full=False, hotfix_base=None, native_full=False):
         retired=('assets/codex-executor','assets/gnu-engine/','assets/bionic-python/',
                  'assets/codex-python-runtime.json','lib/arm64-v8a/libcodex_')
         if any(name.startswith(retired) for name in names): raise ValueError('Retired executor payload in APK')
-        manifest=json.loads(archive.read('assets/termux-runtime/manifest.json'))
+        inventory_bytes = archive.read('assets/termux-runtime/manifest.json')
+        manifest = json.loads(inventory_bytes)
+        if IDENTITY in names:  # Pre-1.0.0.52 packages are also valid upgrade bases.
+            if archive.getinfo(IDENTITY).file_size > 4096:
+                raise ValueError('Termux startup identity exceeds its size limit')
+            check_identity(archive.read(IDENTITY), manifest, inventory_bytes)
+        elif require_identity:
+            raise ValueError('Missing Termux startup identity')
         lock=archive.read('assets/termux-runtime/packages.lock.json')
         if (manifest.get('schema')!='codex.termux.runtime.v1' or manifest.get('architecture')!='aarch64'
                 or hashlib.sha256(lock).hexdigest()!=manifest['packageLockSha256']
@@ -98,9 +115,10 @@ def verify(path, full=False, hotfix_base=None, native_full=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk',type=Path)
+    parser.add_argument('--require-identity', action='store_true')
     package=parser.add_mutually_exclusive_group()
     package.add_argument('--full',action='store_true')
     package.add_argument('--native-full',action='store_true')
     package.add_argument('--hotfix-base',type=Path)
     args=parser.parse_args()
-    print(json.dumps(verify(args.apk,args.full,args.hotfix_base,args.native_full)))
+    print(json.dumps(verify(args.apk,args.full,args.hotfix_base,args.native_full,args.require_identity)))

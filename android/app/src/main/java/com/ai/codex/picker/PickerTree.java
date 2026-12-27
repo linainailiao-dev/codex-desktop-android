@@ -54,17 +54,22 @@ public final class PickerTree {
     }
     /** One directory, using the same validation and ordering as the picker. Call off the UI thread. */
     public static List<Entry> children(PickPaths paths, File dir, Predicate<File> visible) throws IOException {
-        List<Entry> files = read(paths, dir, false, null);
-        files.removeIf(entry -> !visible.test(entry.file()));
-        files.sort(PickerOrder.DEFAULT.comparator());
+        List<Entry> files = read(paths, dir, false, null, visible);
+        PickerOrder.DEFAULT.sort(files);
         return files;
     }
     static List<Entry> read(PickPaths paths,File dir,boolean onlyDirs,File special)throws IOException{
+        return read(paths, dir, onlyDirs, special, null);
+    }
+
+    private static List<Entry> read(PickPaths paths, File dir, boolean onlyDirs, File special,
+                                    Predicate<File> visible) throws IOException {
         List<Entry> rows=new ArrayList<>();
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(paths.directory(dir.getPath()).toPath())){
             for(Path p:stream){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 File f=p.toFile();if(f.equals(special))continue; // the optional imported root has its own bookmark
+                if (visible != null && !visible.test(f)) continue;
                 try{BasicFileAttributes a=Files.readAttributes(p,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                     if(a.isDirectory() || (!onlyDirs && a.isRegularFile()))rows.add(new Entry(f,a.isDirectory(),a.size(),a.lastModifiedTime().toMillis()));
                 }catch(NoSuchFileException | AccessDeniedException gone){}

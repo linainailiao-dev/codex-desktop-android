@@ -1,5 +1,10 @@
 package com.ai.codex.nativechat;
 
+import static com.ai.codex.nativechat.WorkbenchPanels.*;
+
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.timeline.Timeline;
+
 import android.animation.ValueAnimator;
 import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
@@ -24,7 +29,6 @@ import java.util.function.Consumer;
 
 /** The chat reserves only the resting handle. The workbench slides over that fixed viewport. */
 final class Workbench extends ViewGroup {
-    private static final int SHELL = 0, AGENTS = 1, WEB = 2, FILES = 3;
     private final ChatStyle ui;
     private final NativeChatActivity host;
     private final View chat, scrim, bottomFill, divider;
@@ -32,12 +36,9 @@ final class Workbench extends ViewGroup {
     private final Runnable closePicker;
     private final LinearLayout sheet, tabs;
     private final FrameLayout handle, body;
-    private final TextView[] buttons = new TextView[4];
+    private final TextView[] buttons = new TextView[COUNT];
     private final ImageButton expand;
-    private final AgentPanel agents;
-    private final TerminalPanel terminal;
-    private final BrowserPanel browser;
-    private final FilePanel files;
+    private final WorkbenchPanels panels;
     private final int slop;
     private int tab, level, usable, sheetHeight, collapsed, half;
     private float position, startY, startX, startHeight;
@@ -106,14 +107,7 @@ final class Workbench extends ViewGroup {
         bottomFill = new View(host);
         bottomFill.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         sheet.addView(bottomFill, -1, 0);
-        terminal = new TerminalPanel(host, ui);
-        agents = new AgentPanel(host, ui, text -> { snap(0); quote.accept(text); });
-        browser = new BrowserPanel(host, ui);
-        files = new FilePanel(host, ui);
-        body.addView(terminal.view(), -1, -1);
-        body.addView(agents.view(), -1, -1);
-        body.addView(browser.view(), -1, -1);
-        body.addView(files.view(), -1, -1);
+        panels = new WorkbenchPanels(body, host, ui, text -> { snap(0); quote.accept(text); });
         paintTabs();
         sync();
     }
@@ -146,9 +140,7 @@ final class Workbench extends ViewGroup {
     }
 
     void changed(ChatSession.State state) {
-        agents.changed(state);
-        terminal.changed(state);
-        files.changed(state);
+        panels.changed(state);
     }
 
     private void choose(int next) {
@@ -161,7 +153,7 @@ final class Workbench extends ViewGroup {
     }
 
     void openAgent(Timeline.Row row) {
-        agents.open(row);
+        panels.agents().open(row);
         choose(AGENTS);
         if (level == 0) snap(1);
     }
@@ -169,13 +161,13 @@ final class Workbench extends ViewGroup {
     void openSource(String path, java.util.List<ChatFiles.Spot> locations) {
         choose(FILES);
         if (level == 0) snap(1);
-        files.open(path, locations);
+        panels.files().open(path, locations);
     }
 
     void preview(Uri uri) {
         choose(WEB);
         if (level == 0) snap(1);
-        browser.fromChat(uri);
+        panels.browser().fromChat(uri);
     }
 
     private void paintTabs() {
@@ -184,16 +176,12 @@ final class Workbench extends ViewGroup {
             buttons[i].setSelected(on);
             buttons[i].setTextColor(on ? ui.accent : ui.muted);
             buttons[i].setBackground(ui.ripple(on ? ui.tint : 0, 13));
-            body.getChildAt(i).setVisibility(on ? VISIBLE : GONE);
         }
     }
 
     private void sync() {
         boolean shown = level > 0 && !background;
-        terminal.active(shown && tab == SHELL);
-        agents.active(shown && tab == AGENTS);
-        browser.active(shown && tab == WEB);
-        files.active(shown && tab == FILES);
+        panels.activate(tab, shown);
         handle.setContentDescription(level == 0 ? "展开工作台，上滑可全屏" : "收起工作台，拖动调整高度");
         expand.setImageResource(level == 2 ? R.drawable.ic_workbench_restore : R.drawable.ic_workbench_expand);
         expand.setContentDescription(level == 2 ? "半屏工作台" : "全屏工作台");
@@ -208,7 +196,7 @@ final class Workbench extends ViewGroup {
 
     boolean back() {
         if (level == 0) return false;
-        if (tab == AGENTS && agents.back() || tab == WEB && browser.back() || tab == FILES && files.back()) return true;
+        if (panels.back(tab)) return true;
         snap(level - 1);
         return true;
     }
@@ -316,6 +304,7 @@ final class Workbench extends ViewGroup {
                 if (watching && Math.abs(startY - event.getY()) > slop
                         && Math.abs(startY - event.getY()) > Math.abs(startX - event.getX())) {
                     if (animation != null) animation.cancel();
+                    panels.prepare(tab);
                     dragging = true;
                     return true;
                 }
@@ -354,18 +343,14 @@ final class Workbench extends ViewGroup {
     void save(Bundle out) {
         out.putInt("bench-tab", tab);
         out.putInt("bench-level", level);
-        agents.save(out);
-        browser.save(out);
-        files.save(out);
+        panels.save(out);
     }
 
     void restore(Bundle saved) {
-        tab = saved.getInt("bench-tab", 0);
-        level = saved.getInt("bench-level", 0);
+        tab = Math.max(0, Math.min(COUNT - 1, saved.getInt("bench-tab", 0)));
+        level = Math.max(0, Math.min(2, saved.getInt("bench-level", 0)));
         position = level;
-        agents.restore(saved);
-        browser.restore(saved);
-        files.restore(saved);
+        panels.restore(saved);
         paintTabs();
         sync();
         requestLayout();
@@ -383,9 +368,6 @@ final class Workbench extends ViewGroup {
         finishGesture();
         background = true;
         sync();
-        agents.release();
-        browser.release();
-        files.release();
-        terminal.release();
+        panels.release();
     }
 }

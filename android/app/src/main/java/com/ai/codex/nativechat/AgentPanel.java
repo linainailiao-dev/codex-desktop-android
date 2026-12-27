@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.timeline.Timeline;
+
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;

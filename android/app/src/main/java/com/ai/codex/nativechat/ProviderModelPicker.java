@@ -20,7 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import com.ai.codex.R;
-import com.ai.codex.nativechat.ProviderDiscovery.Item;
+import com.ai.codex.nativechat.provider.ProviderDiscovery.Item;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

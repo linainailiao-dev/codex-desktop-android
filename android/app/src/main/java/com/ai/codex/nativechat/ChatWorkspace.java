@@ -1,8 +1,12 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ModelSelections;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.usage.TokenUsage;
 
-import com.ai.codex.nativechat.ChatSession.Model;
+import static com.ai.codex.nativechat.transport.Protocol.*;
+
 import com.ai.codex.nativechat.ChatSession.Reply;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,17 +20,8 @@ import org.json.JSONObject;
 
 /** One app-server connection, a single selected conversation and independently subscribed turns. */
 final class ChatWorkspace {
-    interface Selections {
-        default ProviderProfiles.Choice read(String channel, String provider, String thread) { return null; }
-        default boolean write(String channel, String provider, String thread,
-                              ProviderProfiles.Choice choice, boolean rememberLast) { return true; }
-        default Boolean readFast(String channel, String provider, String thread) { return null; }
-        default boolean writeFast(String channel, String provider, String thread,
-                                  boolean fast, boolean rememberLast) { return true; }
-        default void deleteThread(String thread) { }
-    }
     TokenUsage.Archive archive = TokenUsage.NONE;
-    Selections selections = new Selections() { };
+    ModelSelections selections = new ModelSelections() { };
     enum Task {
         RUNNING("运行中"), WAITING("待确认"), STOPPING("正在停止"), DONE("已完成"), STOPPED("已停止"), FAILED("执行失败");
         final String label;
@@ -84,7 +79,7 @@ final class ChatWorkspace {
 
     ProviderProfiles.Choice recall(String thread) {
         if (profiles.active().primary() && !settings.state().loaded()) return null;
-        String channel = profiles.active().id(), provider = profiles.provider(settings.state());
+        String channel = profiles.active().id(), provider = profiles.provider(settings.state().provider());
         var saved = thread.isEmpty() ? null : selections.read(channel, provider, thread);
         if (saved != null) return available(saved);
         var last = selections.read(channel, provider, "");
@@ -95,14 +90,14 @@ final class ChatWorkspace {
     Boolean recallFast(String thread) {
         var config = settings.state();
         if (profiles.active().direct() || profiles.active().primary() && !config.loaded()) return null;
-        String channel = profiles.active().id(), provider = profiles.provider(config);
+        String channel = profiles.active().id(), provider = profiles.provider(config.provider());
         var saved = thread.isEmpty() ? null : selections.readFast(channel, provider, thread);
         return saved != null ? saved : selections.readFast(channel, provider, "");
     }
 
     void rememberFast(String thread, boolean fast, boolean last) {
         if (profiles.active().direct()) return;
-        if (!selections.writeFast(profiles.active().id(), profiles.provider(settings.state()), thread, fast, last))
+        if (!selections.writeFast(profiles.active().id(), profiles.provider(settings.state().provider()), thread, fast, last))
             current.warn("FAST 设置已生效，但无法在本机保存。");
     }
 
@@ -129,7 +124,7 @@ final class ChatWorkspace {
 
     void remember(String thread, ProviderProfiles.Choice choice, boolean last) {
         var config = settings.state();
-        if (!selections.write(profiles.active().id(), profiles.provider(config), thread, choice, last))
+        if (!selections.write(profiles.active().id(), profiles.provider(config.provider()), thread, choice, last))
             current.warn("本次选择已生效，但无法在本机保存。");
     }
 
@@ -137,10 +132,18 @@ final class ChatWorkspace {
 
     void global(String method, JSONObject params, Reply reply) { rpc(null, method, params, reply); }
 
-    void rpc(ChatSession owner, String method, JSONObject params, Reply reply) {
+    long rpc(ChatSession owner, String method, JSONObject params, Reply reply) {
         long id = ++sequence;
         pending.put(id, new Pending(owner, method, now.getAsLong() + 60000, reply));
         send(object("id", id, "method", method, "params", params));
+        return id;
+    }
+
+    void cancelSample(ChatSession owner, long id) {
+        var sample = pending.get(id);
+        if (sample == null || sample.owner() != owner || !"thread/sample".equals(sample.method())) return;
+        pending.remove(id);
+        if (!closing) global("thread/sample/cancel", object("requestId", id), (result, error) -> { });
     }
 
     void retire(ChatSession owner, String... methods) {
@@ -152,7 +155,10 @@ final class ChatWorkspace {
         return thread.isEmpty() || current.id().equals(thread) ? current : parked.get(thread);
     }
 
-    void receive(String raw) throws JSONException {
+    void receive(String raw) throws JSONException { receive(raw, true); }
+
+    /** Always apply the event. Skip publication only for events with no visible effect. */
+    boolean receive(String raw, boolean visible) throws JSONException {
         JSONObject frame = new JSONObject(raw);
         String method = str(frame, "method");
         JSONObject params = frame.optJSONObject("params");
@@ -160,7 +166,7 @@ final class ChatWorkspace {
         ChatSession target = owner(id);
         if (method.isEmpty()) {
             Pending request = pending.remove(frame.optLong("id", -1));
-            if (request == null) return;
+            if (request == null) return false;
             JSONObject result = frame.optJSONObject("result");
             JSONObject error = frame.optJSONObject("error");
             request.reply().handle(result, result != null && error == null ? null : description(error));
@@ -176,8 +182,9 @@ final class ChatWorkspace {
         } else if ("project/changed".equals(method)) {
             catalog.changed();
         } else if (!id.isEmpty() && target != null) {
-            target.notification(method, params);
-        }
+            return target.notification(method, params, visible && target == current);
+        } else return false;
+        return true;
     }
 
     void renamed(String id, String name) {
@@ -192,12 +199,29 @@ final class ChatWorkspace {
         current.deleted(id);
     }
 
+    long nextDeadline(boolean visible) {
+        long due = current.nextDeadline(visible);
+        for (var other : parked.values()) due = Math.min(due, other.nextDeadline(false));
+        for (var request : pending.values()) due = Math.min(due, request.deadline());
+        return due;
+    }
+
     boolean checkTimeouts() {
         boolean changed = current.checkDeadline();
         for (var other : parked.values()) changed |= other.checkDeadline();
-        for (long id : new ArrayList<>(pending.keySet())) {
+        if (pending.isEmpty()) return changed;
+        // Reply handlers may enqueue another RPC or retire its owner.
+        long time = now.getAsLong();
+        List<Long> expired = null;
+        for (var entry : pending.entrySet()) {
+            if (time < entry.getValue().deadline()) continue;
+            if (expired == null) expired = new ArrayList<>();
+            expired.add(entry.getKey());
+        }
+        if (expired == null) return changed;
+        for (long id : expired) {
             Pending request = pending.get(id);
-            if (request == null || now.getAsLong() < request.deadline()) continue;
+            if (request == null) continue;
             pending.remove(id);
             changed = true;
             switch (request.method()) {
@@ -267,6 +291,17 @@ final class ChatWorkspace {
     }
 
     Map<String, Task> tasks() {
+        boolean running = current.working() && !current.id().isEmpty();
+        if (parked.isEmpty()) return running ? Map.of(current.id(), current.describe()) : Map.of();
+        if (parked.size() > 2) trimCompleted();
+        var result = new LinkedHashMap<String, Task>();
+        for (var other : parked.values())
+            if (!other.id().isEmpty()) result.put(other.id(), other.describe());
+        if (running) result.put(current.id(), current.describe());
+        return Map.copyOf(result);
+    }
+
+    private void trimCompleted() {
         // Keep recent background results immediately accessible without retaining unbounded histories.
         int finished = 0;
         for (var other : parked.values()) if (!other.busy()) finished++;
@@ -278,9 +313,5 @@ final class ChatWorkspace {
             other.leave();
             finished--;
         }
-        var result = new LinkedHashMap<String, Task>();
-        for (var other : parked.values()) other.describe(result);
-        if (current.working() && !current.id().isEmpty()) current.describe(result);
-        return Map.copyOf(result);
     }
 }

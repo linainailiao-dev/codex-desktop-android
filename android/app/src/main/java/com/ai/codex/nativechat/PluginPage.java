@@ -1,6 +1,6 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import static com.ai.codex.nativechat.transport.Protocol.*;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;

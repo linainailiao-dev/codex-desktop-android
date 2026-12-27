@@ -1,6 +1,11 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.object;
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
+import static com.ai.codex.nativechat.transport.Protocol.object;
 import static org.junit.Assert.*;
 import static org.robolectric.shadows.ShadowLooper.idleMainLooper;
 import static org.robolectric.util.ReflectionHelpers.getField;
@@ -65,7 +70,7 @@ public class NativeChatUiTest {
         service.get().changed(new ChatSession.State(prompt == null ? ChatSession.Phase.READY : ChatSession.Phase.RUNNING,
                 "", cwd, rows.isEmpty() ? "" : "a", rows.isEmpty() ? "" : "工作区", "test", "high", ChatAccess.State.initial(),
                 "", rows, List.of(new ChatSession.ThreadInfo("a", "历史会话", cwd, 1, "")), false, false, false, false,
-                List.of(new ChatSession.Model("test", "测试模型", List.of("high"), "high", true)), false, prompt,
+                List.of(new Model("test", "测试模型", List.of("high"), "high", true)), false, prompt,
                 "project-a", new ProjectCatalog.State(List.of(new ProjectCatalog.Project("project-a", "中文项目",
                 List.of(cwd))), false, false, false, ""),
                 new ChatSettings.State(Map.of("model", "test", "model_reasoning_effort", "high",
@@ -73,7 +78,8 @@ public class NativeChatUiTest {
                 List.of(new ChatSettings.Provider("openai", "OpenAI")), true, "", false),
                 new CodexAccount.State("", "", "", "", true, true, false, false, null, "", false, AccountQuota.State.empty()),
                 "等待模型响应", "", "", "", false, 0L,
-                prompt == null ? Map.of() : Map.of("a", ChatWorkspace.Task.WAITING), false, ProviderProfiles.State.INITIAL, TokenUsage.Context.EMPTY));
+                prompt == null ? Map.of() : Map.of("a", ChatWorkspace.Task.WAITING), false, ProviderProfiles.State.INITIAL, TokenUsage.Context.EMPTY,
+                ComposerPrediction.State.EMPTY));
         idleMainLooper();
     }
 

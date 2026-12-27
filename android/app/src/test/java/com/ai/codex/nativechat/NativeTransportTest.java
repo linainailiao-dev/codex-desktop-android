@@ -1,5 +1,8 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.transport.AppServer;
+import com.ai.codex.nativechat.transport.Protocol;
+
 import static org.junit.Assert.*;
 
 import com.ai.codex.RuntimeLease;

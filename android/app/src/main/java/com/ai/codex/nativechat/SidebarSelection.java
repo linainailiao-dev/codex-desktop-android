@@ -26,7 +26,11 @@ final class SidebarSelection {
     private final ChatStyle ui;
     private final Runnable redraw;
     private final Set<String> ids = new LinkedHashSet<>();
-    private final Map<String, List<String>> groups = new HashMap<>();
+    private static final class Group {
+        final List<String> members = new ArrayList<>();
+        int selected;
+    }
+    private final Map<String, Group> groups = new HashMap<>();
     private final ArrayList<String> matches = new ArrayList<>();
     private final ArrayList<ThreadInfo> selected = new ArrayList<>();
     private final TextView cancel, count, all, scope, review, pin, unpin, copy, delete;
@@ -121,24 +125,24 @@ final class SidebarSelection {
     }
 
     int groupState(String id) {
-        List<String> group = groups.get(id);
-        if (group == null || group.isEmpty()) return -1;
-        if (ids.containsAll(group)) return 2;
-        for (String member : group) if (ids.contains(member)) return 1;
-        return 0;
+        var group = groups.get(id);
+        if (group == null) return -1;
+        return group.selected == 0 ? 0 : group.selected == group.members.size() ? 2 : 1;
     }
 
     void group(String project) {
-        var members = groups.get(project);
-        if (members != null) toggle(members);
+        var group = groups.get(project);
+        if (group != null) toggle(group.members);
     }
 
     void chat(String id) { toggle(List.of(id)); }
 
     private void toggle(List<String> target) {
         if (!active || pending != null || target.isEmpty()) return;
-        if (ids.containsAll(target)) ids.removeAll(target);
-        else ids.addAll(target);
+        if (ids.containsAll(target)) {
+            // AbstractSet.removeAll(list) searches the entire list when the sizes are equal.
+            for (String id : target) ids.remove(id);
+        } else ids.addAll(target);
         if (ids.isEmpty()) reviewing = false;
         redraw.run();
     }
@@ -163,11 +167,15 @@ final class SidebarSelection {
         var checkedRows = new ArrayList<SidebarRows.Row>();
         for (var row : page.matching()) {
             String id = row.thread().id();
-            if (reviewing && !ids.contains(id)) continue;
+            boolean checked = ids.contains(id);
+            if (reviewing && !checked) continue;
             matches.add(id);
-            if (ids.contains(id)) here++;
-            if (row.project() != null)
-                groups.computeIfAbsent(row.project().id(), ignored -> new ArrayList<>()).add(id);
+            if (checked) here++;
+            if (row.project() != null) {
+                var group = groups.computeIfAbsent(row.project().id(), ignored -> new Group());
+                group.members.add(id);
+                if (checked) group.selected++;
+            }
             if (reviewing) checkedRows.add(new SidebarRows.Row(SidebarRows.Kind.CHAT,
                     row.label(), row.project(), row.thread(), false));
         }

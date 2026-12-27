@@ -108,7 +108,7 @@ def main():
     if [c.lower() for c in certs] != [args.certificate_sha256.lower()]: raise ValueError('APK signing identity differs')
     (args.output/'signature.txt').write_text(signature)
     run([args.sdk/'build-tools/36.0.0/zipalign','-c','-P','16','4',artifact])
-    run([sys.executable,'-B',ROOT/'tools/termux/verify_apk.py',artifact,*(['--full'] if args.full else []),
+    run([sys.executable,'-B',ROOT/'tools/termux/verify_apk.py',artifact,'--require-identity',*(['--full'] if args.full else []),
          *(['--native-full'] if args.native_full else []),
          *(['--hotfix-base',args.hotfix_base] if args.hotfix_base else [])])
     with artifact.open('rb') as stream: sha=hashlib.file_digest(stream,'sha256').hexdigest()

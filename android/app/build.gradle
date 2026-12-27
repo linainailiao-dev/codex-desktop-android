@@ -58,6 +58,7 @@ dependencies {
     implementation 'org.bouncycastle:bcpkix-jdk15to18:1.81'
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'io.github.rosemoe:editor:0.24.4'
+    implementation 'io.github.webrtc-sdk:android:150.7871.04'
     implementation 'androidx.drawerlayout:drawerlayout:1.0.0'
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
@@ -78,6 +79,26 @@ if (providers.gradleProperty('codexNativeChatUiTests').map { it.toBoolean() }.ge
 abstract class IntegrationAssets extends Sync {
     @OutputDirectory abstract DirectoryProperty getOutputDir()
 }
+// The UI needs runtime identity on every launch. Only the installer reads the file inventory.
+abstract class RuntimeIdentityAssets extends DefaultTask {
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getInventory()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction void writeIdentity() {
+        byte[] bytes = inventory.get().asFile.bytes
+        if (bytes.length == 0 || bytes.length > 16 * 1024 * 1024)
+            throw new GradleException('Unexpected Termux inventory size')
+        def manifest = new groovy.json.JsonSlurper().parse(bytes)
+        def fields = ['schema', 'architecture', 'codexVersion', 'sourceRoot', 'prefixRelocation']
+        def identity = fields.collectEntries { name -> [(name): manifest[name]] }
+        identity.manifestBytes = bytes.length
+        identity.manifestSha256 = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+        def target = outputDir.file('termux-runtime/identity.json').get().asFile
+        target.parentFile.mkdirs()
+        target.setText(groovy.json.JsonOutput.toJson(identity), 'UTF-8')
+    }
+}
+
 def addAssets = { task ->
     androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         variant.sources.assets.addGeneratedSourceDirectory(task) { it.outputDir }
@@ -103,6 +124,11 @@ if (termuxAssets.isPresent()) {
     def runtime = new groovy.json.JsonSlurper().parse(descriptor)
     if (runtime.schema != 'codex.termux.runtime.v1' || runtime.architecture != 'aarch64' || archive.length() != runtime.archiveBytes)
         throw new GradleException('Embedded Termux payload differs from its descriptor')
+    def identity = tasks.register('generateRuntimeIdentity', RuntimeIdentityAssets) {
+        inventory.set(descriptor)
+        outputDir.set(layout.buildDirectory.dir('generated/runtimeIdentity'))
+    }
+    addAssets(identity)
     if (hotfix || standalone) {
         def metadata = tasks.register('syncHotfixTermuxMetadata', IntegrationAssets) {
             from(supplied) {

@@ -1,5 +1,12 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.timeline.CommandSummary;
+import com.ai.codex.nativechat.timeline.MessageProjection;
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.transport.Protocol;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -20,12 +27,9 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.List;
-import java.util.Map;
 
 /** Recycle visible rows. Append plain streaming text and format only the final message. */
 final class MessageList extends ListView {
@@ -42,8 +46,7 @@ final class MessageList extends ListView {
     private final Messages adapter = new Messages();
     private List<Timeline.Row> data = List.of();
     private List<Timeline.Row> source = List.of();
-    private Map<String, CommandSummary> groups = Map.of();
-    private final Map<String, String> commandParents = new HashMap<>();
+    private final MessageProjection projection = new MessageProjection();
     private final ChatTextActions actions;
     private final ChatMarkdown markdown;
     private final Paint branch = new Paint();
@@ -69,40 +72,11 @@ final class MessageList extends ListView {
         setAdapter(adapter);
     }
 
-    private List<Timeline.Row> project(List<Timeline.Row> rows) {
-        commandParents.clear();
-        var visible = new ArrayList<Timeline.Row>();
-        var updated = new HashMap<String, CommandSummary>();
-        for (int i = 0; i < rows.size();) {
-            Timeline.Row first = rows.get(i);
-            if (!CommandSummary.isCommand(first)) {
-                visible.add(first);
-                i++;
-                continue;
-            }
-            int start = i++;
-            while (i < rows.size() && CommandSummary.isCommand(rows.get(i))
-                    && CommandSummary.sameTurn(first, rows.get(i))) i++;
-            var commands = rows.subList(start, i);
-            String key = CommandSummary.cardKey(first);
-            var group = groups.get(key);
-            if (group == null || !group.commands.equals(commands)) group = new CommandSummary(commands, group);
-            updated.put(key, group);
-            visible.add(group.card);
-            if (expanded.contains(key)) {
-                for (Timeline.Row command : commands) {
-                    commandParents.put(command.key(), key);
-                    visible.add(command);
-                }
-            }
-        }
-        groups = updated;
-        return visible;
-    }
-
     void update(List<Timeline.Row> rows, boolean reset) {
         if (rows == source && !reset) return;
+        var change = reset ? MessageProjection.Change.REBUILD : projection.updateTail(source, rows);
         source = rows;
+        if (change == MessageProjection.Change.COLLAPSED_OUTPUT) return;
         if (reset) {
             gesture++;
             touching = false;
@@ -112,7 +86,8 @@ final class MessageList extends ListView {
             expanded.clear();
             readingCommands = false;
         }
-        List<Timeline.Row> next = project(rows);
+        boolean tail = change == MessageProjection.Change.LAST_VISIBLE;
+        List<Timeline.Row> next = tail ? data : projection.project(rows, expanded);
         int first = getFirstVisiblePosition();
         int delta = next.size() - data.size();
         // A fast page can arrive within one frame, without a loading state ever being drawn.
@@ -125,7 +100,8 @@ final class MessageList extends ListView {
         alignEnd = pin;
         if (pin) retries = 0;
         if (contentOnly) {
-            for (int i = 0; i < getChildCount() && i + first < data.size(); i++)
+            int start = tail ? Math.max(0, data.size() - 1 - first) : 0;
+            for (int i = start; i < getChildCount() && i + first < data.size(); i++)
                 ((Cell) getChildAt(i)).bind(data.get(i + first));
         } else adapter.notifyDataSetChanged();
         if (earlier && delta > 0) setSelectionFromTop(first + delta, y);
@@ -159,15 +135,15 @@ final class MessageList extends ListView {
         boolean opening = !expanded.contains(key);
         int available = getHeight() - getPaddingTop() - getPaddingBottom();
         int top = Math.max(0, cell.getTop() - getPaddingTop());
-        if (opening) top = Math.min(top, Math.max(0, available - ui.dp(groups.containsKey(key) ? 135 : 215)));
+        if (opening) top = Math.min(top, Math.max(0, available - ui.dp(projection.isGroup(key) ? 135 : 215)));
         alignEnd = false;
-        readingCommands = opening || !groups.containsKey(key);
+        readingCommands = opening || !projection.isGroup(key);
         gesture++;
         motionKey = key;
         reveal = opening ? 0f : 1f;
         if (opening) {
             expanded.add(key);
-            data = project(source);
+            data = projection.project(source, expanded);
             adapter.notifyDataSetChanged();
             setSelectionFromTop(position, top);
         }
@@ -182,7 +158,7 @@ final class MessageList extends ListView {
             @Override public void onAnimationEnd(Animator animator) {
                 if (!opening) {
                     expanded.remove(key);
-                    data = project(source);
+                    data = projection.project(source, expanded);
                     adapter.notifyDataSetChanged();
                 }
                 redrawMotion();
@@ -336,7 +312,7 @@ final class MessageList extends ListView {
             heading.addView(arrow, ui.dp(17), ui.dp(17));
             heading.setOnClickListener(v -> toggle(this));
             heading.setOnLongClickListener(v -> {
-                var group = groups.get(bound.key());
+                var group = projection.group(bound.key());
                 if (group != null && group.commands.size() > 1) {
                     var menu = new android.widget.PopupMenu(ui.activity, v);
                     menu.getMenu().add(open ? "收起命令列表" : "展开命令列表")
@@ -385,7 +361,7 @@ final class MessageList extends ListView {
         }
 
         private void updateExpanded() {
-            data = project(source);
+            data = projection.project(source, expanded);
             adapter.notifyDataSetChanged();
         }
 
@@ -409,7 +385,7 @@ final class MessageList extends ListView {
             arrow.setRotation(-90f * (1f - (moving ? reveal : open ? 1f : 0f)));
             if (motionKey.equals(parentKey)) {
                 // Bound work for very large command groups instead of measuring hundreds of zero-height rows.
-                CommandSummary group = groups.get(parentKey);
+                CommandSummary group = projection.group(parentKey);
                 if (group != null && group.commands.size() <= 24)
                     setMeasuredDimension(getMeasuredWidth(), Math.max(1, Math.round(getMeasuredHeight() * reveal)));
             } else if (moving && parentKey != null && shell != null && open) {
@@ -446,8 +422,8 @@ final class MessageList extends ListView {
         }
 
         void bind(Timeline.Row row) {
-            CommandSummary group = groups.get(row.key());
-            String parent = commandParents.get(row.key());
+            CommandSummary group = projection.group(row.key());
+            String parent = projection.parent(row.key());
             boolean expandedNow = expanded.contains(row.key());
             if (bound == row && open == expandedNow && java.util.Objects.equals(parentKey, parent)) return;
             if (bound != null && !bound.key().equals(row.key()) && hasFocus()) clearFocus();

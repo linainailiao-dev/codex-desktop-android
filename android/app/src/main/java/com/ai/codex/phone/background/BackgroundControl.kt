@@ -485,6 +485,14 @@ class BackgroundControl private constructor(context: Context) {
 
     fun rootGrantSelected(): Boolean = rootSelected
 
+    /** Never starts su. Only the local phone settings can prepare or select this peer. */
+    internal fun streamingRoot(): PrivilegedChannel? =
+        if (rootSelected && !interruptRequested) root.connect()?.takeIf { it.alive() } else null
+
+    internal fun streamingRootCurrent(peer: PrivilegedChannel): Boolean =
+        rootSelected && !interruptRequested && root.isPublished(peer) && peer.alive()
+
+
     /** Detach invalidates only the caller's unpublished UI attempt, not borrowed healthy channels. */
     fun cancelUnwantedPending() {
         // Published peers stay pinned.

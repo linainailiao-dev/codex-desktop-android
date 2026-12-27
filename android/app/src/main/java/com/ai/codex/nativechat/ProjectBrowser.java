@@ -1,5 +1,8 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatImage;
+import com.ai.codex.nativechat.files.ViewerSource;
+
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.format.Formatter;

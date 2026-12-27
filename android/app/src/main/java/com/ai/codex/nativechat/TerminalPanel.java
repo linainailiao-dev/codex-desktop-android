@@ -105,10 +105,15 @@ final class TerminalPanel {
         if (show) {
             if (terminal == null) load();
             else terminal.onResume();
+            if (shell != null) shell.listen(drain);
             connect();
             send("fit");
             pump();
-        } else if (terminal != null) terminal.onPause();
+        } else {
+            // Keep the PTY and byte offset, without scheduling a UI callback for hidden output.
+            if (shell != null) shell.detach(drain);
+            if (terminal != null) terminal.onPause();
+        }
     }
 
     private String asset(String file) throws IOException {
@@ -218,7 +223,7 @@ final class TerminalPanel {
         offset = 0;
         send("reset:" + (++generation));
         if (shell != null) {
-            shell.listen(drain);
+            if (active) shell.listen(drain);
             shell.resize(rows, cols);
         }
         pump();

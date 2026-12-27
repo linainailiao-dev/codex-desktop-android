@@ -66,6 +66,15 @@ object A11yKeeper {
         return granted
     }
 
+    /** Called after check on the phone maintenance lane. Connection changes also trigger a check. */
+    @Synchronized
+    fun nextReviewIn(context: Context): Long {
+        if (!PhoneControl.switchedOn(context)) return Long.MAX_VALUE
+        if (PhoneA11yService.isConnected()) return plan?.stableCheckIn(SystemClock.elapsedRealtime()) ?: Long.MAX_VALUE
+        // A direct grant from outside the app has no reliable lifecycle callback.
+        return if (granted(context)) 2_000L else 30_000L
+    }
+
     /** Recheck permission and merge the current list in the same short section as a master change.
      * Off can wait for an in-flight Settings call, but never for the rebind gap or keeper backoff.
      */
@@ -156,6 +165,10 @@ class KeeperPlan(private val pkg: String, private val cls: String) {
         unboundSince = NEVER
         return step
     }
+
+    internal fun stableCheckIn(now: Long): Long =
+        if (writes == 0 || heldSince == NEVER) Long.MAX_VALUE
+        else (STABLE_MS - (now - heldSince)).coerceAtLeast(1L)
 
     fun listed(list: String?): Boolean = list.orEmpty().split(':').any(::ours)
 

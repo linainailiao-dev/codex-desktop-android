@@ -20,6 +20,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import com.ai.codex.R
+import com.ai.codex.scheduling.DeadlineAlarm
 import com.ai.codex.phone.a11y.A11yKeeper
 import com.ai.codex.phone.a11y.MlKitLocalOcr
 import com.ai.codex.phone.a11y.PhoneA11yService
@@ -37,6 +38,8 @@ import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,7 +52,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     @Volatile private var policiesCache: PhonePolicies = readPolicies()
     private val main = Handler(Looper.getMainLooper())
     private val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "dsh-phone-status").apply { isDaemon = true } }
+    private val ticker = ScheduledThreadPoolExecutor(1) { r ->
+        Thread(r, "dsh-phone-status").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+    private val maintenance = DeadlineAlarm(ticker, SystemClock::elapsedRealtime, ::tick)
+    private val reviewPosted = AtomicBoolean()
+    private val statusPosted = AtomicBoolean()
 
     private val taskIds = java.util.concurrent.atomic.AtomicLong()
     private val cleanupIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } }
@@ -321,7 +329,6 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     @Volatile private var lastStatus: Map<String, Any?>? = null
     // Only the process-lifetime ticker capture lane reads or increments this value.
     private var statusRevision = 0L
-    @Volatile private var keptTask = 0L
     private var screenReceiver: BroadcastReceiver? = null
     private val sinks = CopyOnWriteArraySet<(Map<String, Any?>) -> Unit>()
     val background: BackgroundControl = BackgroundControl.get(app)
@@ -358,16 +365,16 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
         (app as? Application)?.let { AppVisibility.register(it) }
         tasks.addListener { onTask(it) }
-        ticker.scheduleWithFixedDelay({ tick() }, 2, 2, TimeUnit.SECONDS)
         // The app's start: a force stop took the accessibility service out of the settings.
         cleanupIo.execute { taskJournal.load(); emitStatus() }
-        ticker.execute(::keep)
+        reviewMaintenance()
         ticker.execute { ensureBridge() }
     }
 
     // ── Switch and app lists ────────────────────────────────────────────────────────
 
     fun isEnabled(): Boolean = switchedOn(app)
+    internal fun busyForStreaming(): Boolean = sessions.all().any { it.tasks.isActive || sessions.isBusy(it) }
 
     /** Off closes the Codex phone bridge and stops control tasks after any in-flight keeper settings write.
      * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
@@ -378,14 +385,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
         if (!enabled) {
             // l10n:keep agent stop reason
+            com.ai.codex.phone.a11y.SkydiveDevice.abort("手机操控已关闭")
             sessions.stopAll("手机操控已关闭")
             skillLifecycle.retired()
             stopBridge()
             cleanupIo.execute { background.setBackgroundMode("off") }
         } else {
             tasks.clearStop()
-            ticker.execute(::keep)
         }
+        reviewMaintenance()
         if (enabled) ensureBridge()
         emitStatus()
         return true
@@ -480,6 +488,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     fun onEngineStopped() {
+        com.ai.codex.phone.a11y.SkydiveDevice.abort("Codex 已停止")
         hostRunning = false
         tasks.stop("Codex 已安全退出")
         core.worker.interruptCurrent(tasks)
@@ -609,10 +618,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     private fun updateTaskUi(task: PhoneTasks, state: PhoneTasks.Snapshot) {
-        if (state.active && state.id != keptTask) {
-            keptTask = state.id
-            ticker.execute(::keep)
-        }
+        reviewMaintenance()
         if (!state.active) {
             val cleanup = displaySelection.inactive(task, state)
             cleanup {} // Clear the matching line now, outside any UI/Binder operation.
@@ -845,7 +851,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             SecureSettingsGrant.SHIZUKU, SecureSettingsGrant.ADB -> {
                 val attempt = background.grantSecureSettings(path, mayStart)
                 val ok = A11yKeeper.granted(app)
-                if (ok) ticker.execute(::keep)
+                if (ok) reviewMaintenance()
                 emitStatus()
                 val failed = SecureSettingsGrant.failureReason(ok, attempt)
                 mapOf("ok" to ok, "reason" to failed?.let { AppStrings.get(app, it) })
@@ -860,8 +866,13 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
     }
 
-    private fun keep() {
-        runCatching { A11yKeeper.check(app) }
+    /** Serialize and combine concurrent callbacks without touching Tasks locks on their caller. */
+    private fun reviewMaintenance() {
+        if (!reviewPosted.compareAndSet(false, true)) return
+        ticker.execute {
+            reviewPosted.set(false)
+            tick()
+        }
     }
 
     /** Installed from a browser or file manager rather than a store (Android 13+ restricted settings apply). */
@@ -878,17 +889,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     fun addSink(sink: (Map<String, Any?>) -> Unit) {
         sinks += sink
-        ticker.execute { pushIfChanged(force = true) }
+        ticker.execute {
+            pushIfChanged(force = true)
+            maintenance.arm(SystemClock.elapsedRealtime() + 2_000L)
+        }
     }
 
     fun removeSink(sink: (Map<String, Any?>) -> Unit) {
         sinks -= sink
+        if (sinks.isEmpty()) reviewMaintenance()
     }
 
     /** Recomputes the status off the main thread and pushes it if it changed. */
     fun emitStatus() {
-        if (sinks.isEmpty()) return
-        ticker.execute { pushIfChanged(force = false) }
+        if (sinks.isEmpty() || !statusPosted.compareAndSet(false, true)) return
+        ticker.execute {
+            statusPosted.set(false)
+            pushIfChanged(force = false)
+        }
     }
 
     private fun pushIfChanged(force: Boolean) {
@@ -910,14 +928,22 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
     }
 
-    /** Every 2 s: end idle tasks; 自动恢复无障碍; push status changes we can't observe (accessibility connecting). */
+    /** No periodic task for an idle, connected (or disabled) controller without observers. */
     private fun tick() {
+        val now = SystemClock.elapsedRealtime()
+        var delay = if (sinks.isEmpty()) Long.MAX_VALUE else 2_000L
         try {
-            sessions.all().forEach { it.tasks.expireIdle() }
+            sessions.all().forEach {
+                it.tasks.expireIdle()
+                delay = minOf(delay, it.tasks.idleCheckIn())
+            }
             A11yKeeper.check(app)
+            delay = minOf(delay, A11yKeeper.nextReviewIn(app))
             pushIfChanged(force = false)
         } catch (_: Exception) {
+            delay = minOf(delay, 2_000L)
         }
+        maintenance.arm(if (delay == Long.MAX_VALUE) Long.MAX_VALUE else now + delay)
     }
 
     // ── ControlListener (the overlay's 暂停 / 停止 / 插话, the service's own stops) ──
@@ -925,15 +951,23 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     override fun shownControls(): TaskControls? =
         displaySelection.controls { task, owner, reason -> stopOwner(task, owner, reason) }
 
-    override fun onStopAllRequested(reason: String, source: PhoneTasks.StopSource) { shell.cancelAll(); selfCheck.stop(); sessions.stopAll(reason, source) }
+    override fun onStopAllRequested(reason: String, source: PhoneTasks.StopSource) {
+        com.ai.codex.phone.a11y.SkydiveDevice.abort(reason)
+        shell.cancelAll()
+        selfCheck.stop()
+        sessions.stopAll(reason, source)
+    }
 
-    override fun onAccessibilityChanged(connected: Boolean) = emitStatus()
+    override fun onAccessibilityChanged(connected: Boolean) {
+        reviewMaintenance()
+        emitStatus()
+    }
 
     // ── PhoneEnv ────────────────────────────────────────────────────────────────────
 
     override fun onTaskStarted(owner: PhoneTasks.Owner) = skillLifecycle.started(owner)
 
-    override fun enabled(): Boolean = isEnabled() && hostRunning
+    override fun enabled(): Boolean = isEnabled() && hostRunning && !com.ai.codex.phone.a11y.SkydiveDevice.inUse()
 
     override fun isLocked(): Boolean {
         val km = app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager

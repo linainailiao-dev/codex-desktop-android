@@ -1,0 +1,98 @@
+{
+  "device": {
+    "platform": "Android API 37",
+    "soc": "SM8950",
+    "cpu": 3,
+    "architecture": "arm64-v8a"
+  },
+  "measurement": {
+    "runs": 4,
+    "warmups": 8,
+    "samples": 11,
+    "order": [
+      "before/after",
+      "after/before",
+      "before/after",
+      "after/before"
+    ],
+    "sdk": "37.0",
+    "tools": "36.0.0",
+    "jdk": "21.0.13.1",
+    "json": "20260719"
+  },
+  "sha256": {
+    "art.csv": "14564219fcebc4fd20b99dcab47bb5c4bb8730a2580c271fd231a8b080409005",
+    "jvm.csv": "11032e41caf81579bb69bd4f5f6e972db39a9e408173168394116151351d076b",
+    "idle.csv": "95d26d093608c8e1b558be5b8574fb0e2bc9831fedc085a787caf10cf8c1137a"
+  },
+  "release": {
+    "package": "com.ai.ncode",
+    "versionCode": 150,
+    "versionName": "1.0.0.52",
+    "debuggable": false,
+    "nativeFull": true,
+    "signerMatchesBaseline": true,
+    "bytes": 284232091,
+    "sha256": "1f6249ee4894c383e8c13f49ea93bcd64e99009b549e4e8f1a7860311288c621",
+    "previousSha256": "1ce56fb9e72974fbe560109a93f9f341a795280e543f6632e57b796514aba136"
+  },
+  "checks": {
+    "gradle": {
+      "1.0.0.51": {
+        "total": 2405,
+        "passed": 2380,
+        "skipped": 0,
+        "failures": [
+          "com.ai.codex.LegacyShellProfileTest.migratesAtomicallyButLeavesSymlinksAndHardlinksUntouched",
+          "com.ai.codex.install.GuestAccountProvisionerTest.rejectsHardlinkedDatabaseAndUnknownExistingHome",
+          "com.ai.codex.install.InactiveIntegrationInstallerTest.symlinkParentsAndHardlinkedSourcesAreRefused",
+          "com.ai.codex.install.InactivePreparationJournalTest.refusesChangedRootComponentsChecksumAndUnsafeLinks",
+          "com.ai.codex.install.ProotEnvironmentTest.nestedShellProbeHasNoExternalTaskOrWriteSideEffect",
+          "com.ai.codex.install.RootfsTransactionTest.activationLosesCreationRaceWithoutReplacingDestination",
+          "com.ai.codex.install.RootfsTransactionTest.apkSourceUsesPackageSignatureAndKeepsResumableInstallation",
+          "com.ai.codex.install.RootfsTransactionTest.badDigestAndInterruptedDownloadCanResumeSafely",
+          "com.ai.codex.install.RootfsTransactionTest.crashesRecoverAfterReceiptAndBeforeOrAfterPointerPublication",
+          "com.ai.codex.install.RootfsTransactionTest.imagePayloadSubsetKeepsLinksButDoesNotBecomeACompleteRootfs",
+          "com.ai.codex.install.RootfsTransactionTest.journalChecksumAndHardlinkTamperingAreRefused",
+          "com.ai.codex.install.RootfsTransactionTest.preparesWithoutActivatingAndActivatesOnlyAfterValidation",
+          "com.ai.codex.install.RootfsTransactionTest.storageBackendMismatchCannotAdoptPreparedData",
+          "com.ai.codex.install.RootfsTransactionTest.validatorFailurePreservesInactivePreparedRoot",
+          "com.ai.codex.install.SecretPipeProcessTest.arbitraryMarkerLikePayloadIsNotCopiedOrAcceptedAsAnExactHelperLine",
+          "com.ai.codex.install.SecretPipeProcessTest.earlyChildExitPreservesItsStatusAndErasesTheUnconsumedCredential",
+          "com.ai.codex.install.SecretPipeProcessTest.failureDoesNotIncludeChildOutputAndStillErasesCredential",
+          "com.ai.codex.install.SecretPipeProcessTest.refusesPlaintextFileRedirectionAndOversizedOutput",
+          "com.ai.codex.install.SecretPipeProcessTest.reportsOnlyFixedLegacyStagesWithoutChangingThePinnedSupervisor",
+          "com.ai.codex.install.SecretPipeProcessTest.transfersOnlyThroughStdinAndErasesOwnedArray",
+          "com.ai.codex.install.SecretPipeProcessTest.unresponsiveChildCannotHoldInputOrDeadlineForever",
+          "com.ai.codex.nativechat.ChatSessionTest.changedDiffInvalidatesAnOpenApprovalDialog",
+          "com.ai.codex.nativechat.ChatSessionTest.notificationBeforeReplyCannotReopenFinishedTurnsOrAcknowledgeAnotherDraft",
+          "com.ai.codex.nativechat.ChatSessionTest.permissionChangeDuringTurnDoesNotAnswerAPendingApproval",
+          "com.ai.codex.nativechat.ChatSessionTest.staleCancelCannotRestoreFullAccessAfterQueuedChangeApplied"
+        ]
+      },
+      "1.0.0.52": {
+        "total": 2432,
+        "passed": 2419,
+        "skipped": 0,
+        "failures": [
+          "com.ai.codex.LegacyShellProfileTest.migratesAtomicallyButLeavesSymlinksAndHardlinksUntouched",
+          "com.ai.codex.install.GuestAccountProvisionerTest.rejectsHardlinkedDatabaseAndUnknownExistingHome",
+          "com.ai.codex.install.InactiveIntegrationInstallerTest.symlinkParentsAndHardlinkedSourcesAreRefused",
+          "com.ai.codex.install.InactivePreparationJournalTest.refusesChangedRootComponentsChecksumAndUnsafeLinks",
+          "com.ai.codex.install.RootfsTransactionTest.activationLosesCreationRaceWithoutReplacingDestination",
+          "com.ai.codex.install.RootfsTransactionTest.apkSourceUsesPackageSignatureAndKeepsResumableInstallation",
+          "com.ai.codex.install.RootfsTransactionTest.badDigestAndInterruptedDownloadCanResumeSafely",
+          "com.ai.codex.install.RootfsTransactionTest.crashesRecoverAfterReceiptAndBeforeOrAfterPointerPublication",
+          "com.ai.codex.install.RootfsTransactionTest.imagePayloadSubsetKeepsLinksButDoesNotBecomeACompleteRootfs",
+          "com.ai.codex.install.RootfsTransactionTest.journalChecksumAndHardlinkTamperingAreRefused",
+          "com.ai.codex.install.RootfsTransactionTest.preparesWithoutActivatingAndActivatesOnlyAfterValidation",
+          "com.ai.codex.install.RootfsTransactionTest.storageBackendMismatchCannotAdoptPreparedData",
+          "com.ai.codex.install.RootfsTransactionTest.validatorFailurePreservesInactivePreparedRoot"
+        ]
+      }
+    },
+    "nativeCliPassed": 11,
+    "packageToolPassed": 5,
+    "deviceInstallTested": false
+  }
+}

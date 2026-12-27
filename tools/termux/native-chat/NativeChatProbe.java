@@ -1,5 +1,9 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.transport.AppServer;
+import com.ai.codex.nativechat.transport.Protocol;
+
 import java.io.File;
 import java.util.List;
 import java.util.Map;
@@ -172,18 +176,27 @@ public final class NativeChatProbe implements AutoCloseable {
             if (state.prompt() == null || state.prompt().type != UserRequest.Type.COMMAND
                     || !state.prompt().details.contains("approval_fixture"))
                 throw new AssertionError("Missing user approval: " + state.rows());
-            next.session.selectAccess(id, state.cwd(), state.access(), ChatAccess.Mode.READ_ONLY);
-            if (next.session.state().prompt() != state.prompt() || next.session.state().access().queued() != ChatAccess.Mode.READ_ONLY)
-                throw new AssertionError("Mode change interfered with the pending decision");
             next.session.answer(state.prompt(), false, List.of());
             state = next.await("approval declined", ChatSession.State::ready);
-            if (state.access().current() != ChatAccess.Mode.READ_ONLY)
-                throw new AssertionError("Deferred mode did not apply");
-            next.changeAccess(ChatAccess.Mode.ASK);
             if (state.rows().stream().noneMatch(row -> row.kind() == Timeline.Kind.TOOL
                     && row.title().contains("已拒绝") && row.text().contains("approval_fixture")))
                 throw new AssertionError("Missing rejection status " + state.rows());
             System.out.println("PASS  real command approval request, explicit decline, completion");
+            next.session.submit("switch", "MODE_SWITCH_FIXTURE");
+            state = next.await("mode switch approval", s -> s.prompt() != null || s.ready());
+            if (state.prompt() == null || !state.prompt().details.contains("switch_fixture"))
+                throw new AssertionError("Missing permission-change fixture");
+            next.session.selectAccess(id, state.cwd(), state.access(), ChatAccess.Mode.READ_ONLY);
+            var stopping = next.session.state();
+            if (stopping.prompt() != null || stopping.phase() != ChatSession.Phase.STOPPING
+                    || stopping.access().queued() != ChatAccess.Mode.READ_ONLY)
+                throw new AssertionError("Permission restart did not retire old approval");
+            state = next.await("permission continuation", s -> s.ready() && s.acceptedDraft().startsWith("permission-"));
+            if (!state.threadId().equals(id) || state.access().current() != ChatAccess.Mode.READ_ONLY
+                    || state.rows().stream().noneMatch(r -> r.text().equals("已停止上一轮以切换权限")))
+                throw new AssertionError("Missing read-only continuation");
+            next.changeAccess(ChatAccess.Mode.ASK);
+            System.out.println("PASS  permission change retires pending approval and resumes in read-only mode");
             next.session.submit("d4", "WRITE_FIXTURE");
             state = next.await("write request", s -> s.prompt() != null || s.ready());
             UserRequest request = state.prompt();

@@ -6,7 +6,7 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
 import android.util.AtomicFile;
-import com.ai.codex.InputStreams;
+import static com.ai.codex.termux.RuntimeIdentity.hex;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -29,15 +29,14 @@ import org.json.JSONObject;
 
 /** APK-owned Termux distribution; Debian remains a separate desktop host. */
 public final class TermuxRuntime {
-    public static final String SOURCE_ROOT = "/data/data/com.termux/files";
+    public static final String SOURCE_ROOT = RuntimeIdentity.SOURCE_ROOT;
     private final Context context;
     public final String root;
     public final File prefix, home, codexHome, projects;
     public final File environmentRoot;
     public final boolean standalone;
     public final String version;
-    private final JSONObject manifest;
-    private final byte[] manifestBytes;
+    private final RuntimeIdentity identity;
 
     public static boolean selected(Context context) throws Exception {
         String[] children = context.getAssets().list("termux-runtime");
@@ -52,17 +51,10 @@ public final class TermuxRuntime {
         this.context = context.getApplicationContext();
         this.standalone = standalone;
         environmentRoot = new File(context.getFilesDir(), standalone ? "native-runtime" : "debian");
-        try (InputStream input = context.getAssets().open("termux-runtime/manifest.json")) {
-            manifestBytes = InputStreams.readAllBytes(input);
+        try (InputStream input = context.getAssets().open("termux-runtime/identity.json")) {
+            identity = RuntimeIdentity.read(input);
         }
-        if (manifestBytes.length > 16 * 1024 * 1024) throw new IllegalStateException("Termux inventory exceeds bound");
-        manifest = new JSONObject(new String(manifestBytes, StandardCharsets.UTF_8));
-        if (!"codex.termux.runtime.v1".equals(manifest.getString("schema"))
-                || !"aarch64".equals(manifest.getString("architecture"))
-                || !SOURCE_ROOT.equals(manifest.getString("sourceRoot"))
-                || !"equal-length-v1".equals(manifest.getString("prefixRelocation")))
-            throw new IllegalStateException("Unsupported embedded Termux runtime");
-        version = manifest.getString("codexVersion");
+        version = identity.version();
         // Prefer the legacy alias only when Android resolves it to this app's data.
         File data = new File(context.getApplicationInfo().dataDir).getCanonicalFile();
         File alias = new File("/data/data/" + context.getPackageName());
@@ -87,7 +79,7 @@ public final class TermuxRuntime {
         if (!Files.isRegularFile(receipt.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 || receipt.length() > 65536) throw new IOException("Missing Termux installation receipt");
         JSONObject previous = new JSONObject(Files.readString(receipt.toPath()));
-        String hash = hex(MessageDigest.getInstance("SHA-256").digest(manifestBytes));
+        String hash = identity.manifestSha256();
         if (!"codex.termux.installation.v1".equals(previous.optString("schema"))
                 || !"termux".equals(previous.optString("backend"))
                 || !root.equals(previous.optString("root")) || !hash.equals(previous.optString("manifestSha256"))
@@ -99,7 +91,7 @@ public final class TermuxRuntime {
 
     public synchronized void install() throws Exception {
         File receipt = new File(context.getFilesDir(), "termux-runtime-installed.json");
-        String hash = hex(MessageDigest.getInstance("SHA-256").digest(manifestBytes));
+        String hash = identity.manifestSha256();
         boolean cliOnly = false;
         if (receipt.isFile()) {
             JSONObject previous = new JSONObject(Files.readString(receipt.toPath()));
@@ -110,6 +102,10 @@ public final class TermuxRuntime {
                 com.ai.codex.LegacyShellProfile.migrate(home.toPath());
                 return;
             }
+        }
+        JSONObject manifest;
+        try (InputStream input = context.getAssets().open("termux-runtime/manifest.json")) {
+            manifest = identity.inventory(input);
         }
         privateDirectory(new File(root));
         privateDirectory(projects);
@@ -275,14 +271,5 @@ public final class TermuxRuntime {
         StructStat state = Os.lstat(directory.getPath());
         if (!OsConstants.S_ISDIR(state.st_mode) || state.st_uid != android.os.Process.myUid())
             throw new IllegalStateException("Termux directory is not app-owned");
-    }
-
-    private static String hex(byte[] bytes) {
-        char[] alphabet = "0123456789abcdef".toCharArray(), value = new char[bytes.length * 2];
-        for (int i = 0; i < bytes.length; i++) {
-            value[i * 2] = alphabet[(bytes[i] & 255) >>> 4];
-            value[i * 2 + 1] = alphabet[bytes[i] & 15];
-        }
-        return new String(value);
     }
 }

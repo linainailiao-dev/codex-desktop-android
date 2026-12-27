@@ -109,6 +109,7 @@ class PhoneA11yService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.isPassword == true) SkydiveDevice.windowChanged()
         if (event != null) eventTexts.record(event)
         clock.tick(event?.packageName, event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
@@ -122,7 +123,10 @@ class PhoneA11yService : AccessibilityService() {
                 ?: ControlOverlay.WindowOwnership.OTHER
             val ownOverlay = ownership != ControlOverlay.WindowOwnership.OTHER
             val invalidates = invalidatesVisual(event.eventType) { ownOverlay }
-            if (invalidates) driver?.windowChanged()
+            if (invalidates) {
+                SkydiveDevice.windowChanged(event.windowId)
+                driver?.windowChanged()
+            }
             runCatching {
                 val receipt = driver?.visualDiagnosticState().orEmpty()
                 if (PhoneRegistry.controlListener?.shownControls() != null) {

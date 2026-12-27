@@ -24,17 +24,8 @@ class PhoneSettingsActivity : AppCompatActivity() {
         scroll.setOnApplyWindowInsetsListener { v, i -> val b=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);i }
         body = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; val d=(20*resources.displayMetrics.density).toInt();setPadding(d,d,d,d) }
         scroll.addView(body);setContentView(scroll)
-        text("手机操控", 26)
-        text("由 dsh-Go 手机操控核心提供。模型可读取屏幕文字，按需接收截图，点击、输入及滚动。你可以通过悬浮条或通知随时停止。")
-        toggle("启用手机操控", control.isEnabled()) { on ->
-            if (!on) { control.setEnabled(false); render() }
-            else AlertDialog.Builder(this).setTitle("开启手机操控")
-                .setMessage("任务所需屏幕内容会发送给你选择的模型。开启后仍需手动打开无障碍；Root 授权由 Root 管理器决定。")
-                .setNegativeButton("取消") { _,_->render() }.setPositiveButton("同意并开启") { _,_->control.setEnabled(true);render() }.setOnCancelListener {render()}.show()
-        }
-        text("无障碍：" + if(control.a11yEnabledInSettings()) "已开启" else "未开启")
-        button("打开无障碍设置") { startActivity(control.accessibilitySettingsIntent()) }
-        button("允许通知 / 管理应用权限") { startActivity(control.appDetailsIntent()) }
+        text("高级设置", 24)
+        text("手机操控的确认方式已移至「手机操控 → 权限设置」。")
         val liveStatus = when {
             !com.ai.codex.LiveNotifications.notificationsEnabled(this) -> "通知未允许"
             android.os.Build.VERSION.SDK_INT < 36 -> "系统不支持，使用普通通知"
@@ -48,21 +39,7 @@ class PhoneSettingsActivity : AppCompatActivity() {
             OverlayPrefs.write(this, mapOf("autoCollapse" to enabled))
         }
         button("读一下当前屏幕（不会发给模型）") { work { val out=control.testScreen(); runOnUiThread { show("读屏结果",Json.write(out)) }; null } }
-        text("确认方式",21)
-        val modes = arrayOf("关键步骤先询问", "本任务可免确认", "始终免确认")
-        val values = arrayOf("ask","task","always")
-        val radio = RadioGroup(this)
-        modes.forEachIndexed { index,label ->
-            val b=RadioButton(this).apply {text=label;id=index+600;minHeight=(48*resources.displayMetrics.density).toInt()}
-            radio.addView(b);if(control.policies().confirmMode.wire==values[index])radio.check(b.id)
-        }
-        radio.setOnCheckedChangeListener { _,id ->
-            val mode=values[id-600]
-            if(mode=="always") AlertDialog.Builder(this).setTitle("始终免确认")
-                .setMessage("后续允许的手机操作会直接执行；应用名单和未解除的敏感操作限制仍生效。")
-                .setNegativeButton("取消") {_,_->render()}.setPositiveButton("开启") {_,_->control.setPolicies(mapOf("confirmMode" to mode));render()}.show()
-            else control.setPolicies(mapOf("confirmMode" to mode))
-        };body.addView(radio)
+        text("应用名单",21)
         toggle("对名单内的应用始终允许", control.policies().alwaysAllowEnabled) { enabled ->
             if (!enabled) control.setPolicies(mapOf("alwaysAllowEnabled" to false))
             else AlertDialog.Builder(this).setTitle("对名单内应用始终允许")

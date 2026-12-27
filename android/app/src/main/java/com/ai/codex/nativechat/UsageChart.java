@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;

@@ -1,6 +1,8 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import com.ai.codex.nativechat.provider.Model;
+
+import static com.ai.codex.nativechat.transport.Protocol.*;
 import static org.junit.Assert.*;
 
 import java.io.IOException;
@@ -147,9 +149,11 @@ public class ChatSessionTest {
         var menu = session.state();
         assertEquals(ChatAccess.Mode.FULL, menu.access().current());
         assertEquals(ChatAccess.Mode.READ_ONLY, menu.access().queued());
-        notice("turn/completed", turn("b"));
+        reply(take("turn/interrupt"), object());
+        // The turn won the race with interrupt. Apply the mode but do not resubmit.
+        notice("turn/completed", turn("b").put("turn", object("id", "b", "status", "completed")));
         reply(take("thread/settings/update"), object());
-        reply(take("thread/list"), object());
+        reply(take("thread/list"), object("data", new JSONArray().put(thread().getJSONObject("thread"))));
         notice("thread/settings/updated", object("threadId", "a", "threadSettings", policy(ChatAccess.Mode.READ_ONLY)));
         assertTrue(session.state().ready());
         session.selectAccess(menu.threadId(), menu.cwd(), menu.access(), menu.access().current());
@@ -172,29 +176,39 @@ public class ChatSessionTest {
         assertTrue(session.state().message().contains("未采用"));
     }
 
-    @Test public void permissionChangeDuringTurnDoesNotAnswerAPendingApproval() throws Exception {
+    @Test public void permissionRestartDeclinesPendingApprovalAndRejectsStaleAnswer() throws Exception {
         openForPermissions();
         session.submit("existing", "测试");
         reply(take("turn/start"), turn("b"));
         ask(22, "item/commandExecution/requestApproval", event());
         var prompt = session.state().prompt();
         assertTrue(session.state().canChangeAccess());
-        select(ChatAccess.Mode.AUTO);
-        assertSame(prompt, session.state().prompt());
-        assertEquals(ChatAccess.Mode.AUTO, session.state().access().queued());
-        assertEquals(ChatAccess.Mode.ASK, session.state().access().current());
-        select(ChatAccess.Mode.ASK);
-        assertNull(session.state().access().queued());
         select(ChatAccess.Mode.READ_ONLY);
+        assertNotNull(prompt);
+        assertNull(session.state().prompt());
+        assertEquals(ChatSession.Phase.STOPPING, session.state().phase());
+        assertEquals(ChatAccess.Mode.READ_ONLY, session.state().access().queued());
+        assertEquals(ChatAccess.Mode.ASK, session.state().access().current());
+        var answer = take("");
+        assertEquals(22, answer.getInt("id"));
+        assertEquals("decline", answer.getJSONObject("result").getString("decision"));
+        reply(take("turn/interrupt"), object());
+        session.answer(prompt, true, List.of());
         assertTrue(out.isEmpty());
-        session.answer(prompt, false, List.of());
-        assertEquals("decline", take("").getJSONObject("result").getString("decision"));
-        notice("turn/completed", turn("b"));
+        notice("turn/completed", turn("b").put("turn", object("id", "b", "status", "interrupted")));
         var change = take("thread/settings/update");
         assertEquals("readOnly", change.getJSONObject("params").getJSONObject("sandboxPolicy").getString("type"));
         assertNull(session.state().access().queued());
         assertTrue(session.state().access().applying());
         assertFalse(session.state().ready());
+        reply(take("thread/list"), object("data", new JSONArray().put(thread().getJSONObject("thread"))));
+        reply(change, object());
+        assertTrue(out.isEmpty());
+        notice("thread/settings/updated", object("threadId", "a", "threadSettings", policy(ChatAccess.Mode.READ_ONLY)));
+        assertEquals(ChatAccess.Mode.READ_ONLY, session.state().access().current());
+        var continuation = take("turn/start");
+        assertEquals("继续", continuation.getJSONObject("params").getJSONArray("input").getJSONObject(0).getString("text"));
+        assertTrue(out.isEmpty());
     }
 
     @Test public void missingChangeConfirmationDoesNotLeaveAnAmbiguousSendEnabled() throws Exception {
@@ -321,7 +335,11 @@ public class ChatSessionTest {
         session.stop();
         JSONObject stop = take("turn/interrupt");
         notice("turn/completed", turn("b"));
-        reply(take("thread/list"), object());
+        reply(take("thread/list"), object("data", new JSONArray()));
+        // The persisted selection may live outside the first page.
+        var selected = take("thread/list");
+        assertEquals("a", selected.getJSONObject("params").getJSONArray("includedThreadIds").getString(0));
+        reply(selected, object("data", new JSONArray().put(thread().getJSONObject("thread"))));
         session.submit("next", "第二条");
         JSONObject next = take("turn/start");
         reply(old, turn("b"));
@@ -642,5 +660,61 @@ public class ChatSessionTest {
         session.account.begin(CodexAccount.KEY, fake, session.settings.state());
         assertTrue(session.state().account().failed());
         assertTrue(out.isEmpty());
+    }
+
+    @Test public void idleIsDisarmedAndHiddenTurnsKeepRecoveryAndRpcDeadlines() throws Exception {
+        var workspace = session.workspace;
+        assertEquals(Long.MAX_VALUE, workspace.nextDeadline(true));
+        var request = sending();
+        assertEquals(60_000L, workspace.nextDeadline(false));
+        reply(request, turn("b"));
+        assertEquals(3_000L, workspace.nextDeadline(true));
+        assertEquals(20_000L, workspace.nextDeadline(false));
+        now = 2500;
+        String delta = object("method", "item/agentMessage/delta", "params", event().put("delta", "后台进度")).toString();
+        assertFalse(workspace.receive(delta, false));
+        assertEquals(5500L, workspace.nextDeadline(true));
+        assertEquals(22_500L, workspace.nextDeadline(false));
+        var rows = session.state().rows();
+        assertEquals("后台进度", rows.get(rows.size() - 1).text());
+        now = 22_500;
+        workspace.checkProgress();
+        take("thread/read");
+        assertEquals(now + 60_000L, workspace.nextDeadline(false));
+        session.stop();
+        assertEquals(now + 15_000L, workspace.nextDeadline(false));
+    }
+
+    @Test public void idleApprovalDoesNotSpinOrMissItsAnswer() throws Exception {
+        running();
+        ask(31, "item/commandExecution/requestApproval", event());
+        assertEquals(Long.MAX_VALUE, session.workspace.nextDeadline(true));
+        now = 900_000L;
+        session.answer(session.state().prompt(), false, List.of());
+        assertEquals(now + 3_000L, session.workspace.nextDeadline(true));
+        assertEquals(now + 20_000L, session.workspace.nextDeadline(false));
+    }
+
+    @Test public void duplicateThinkingSignalsPostponeRecoveryWithoutRepainting() throws Exception {
+        running();
+        var workspace = session.workspace;
+        String signal = object("method", "item/reasoning/textDelta", "params",
+                event().put("delta", "private-fixture")).toString();
+        assertTrue(workspace.receive(signal, true));
+        for (int i = 0; i < 200; ++i) {
+            now += 200;
+            assertFalse(workspace.receive(signal, true));
+        }
+        assertEquals(now + 20_000, workspace.nextDeadline(false));
+        assertEquals(now + 3_000, workspace.nextDeadline(true));
+        assertEquals("正在思考", session.state().progress());
+        assertTrue(session.state().rows().isEmpty());
+        assertTrue(out.isEmpty());
+        now += 3100;
+        assertTrue(workspace.receive(signal, true));
+        assertFalse(workspace.receive(signal, false));
+        assertTrue(workspace.receive(object("method", "thread/status/changed", "params", object(
+                "threadId", "a", "status", object("type", "idle"))).toString(), false));
+        assertEquals(now + 1200, workspace.nextDeadline(false));
     }
 }

@@ -1,5 +1,10 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.transport.Protocol;
+import com.ai.codex.nativechat.usage.Sub2Usage;
+import com.ai.codex.nativechat.usage.TokenUsage;
+import com.ai.codex.nativechat.usage.UsageStore;
+
 import android.app.Dialog;
 import android.view.Gravity;
 import android.text.TextUtils;
@@ -16,7 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import static com.ai.codex.nativechat.TokenUsage.number;
+import static com.ai.codex.nativechat.usage.TokenUsage.number;
 
 /** Combines only device-side observations. A server's account totals are displayed separately. */
 final class UsagePage {
@@ -182,7 +187,7 @@ final class UsagePage {
         if (detail != null && detail.isShowing()) return;
         detail = ui.dialog("统计说明")
                 .setMessage("本机用量按任务结束日期汇总，包含这台设备上所有账号和供应商的记录。分支中复制的任务只计一次。\n\n"
-                        + "输入已包含缓存，输出已包含推理。供应商未上报的用量不会计入总数。账号累计用量由服务端单独提供。\n\n"
+                        + "输入已包含缓存，输出已包含推理。输入预测上报的 Token 计入总量和模型排行，不增加任务数。供应商未上报的用量不会计入总数。账号累计用量由服务端单独提供。\n\n"
                         + "左右滑动折线查看某个时段，点排行里的模型可单独查看它的趋势。")
                 .setPositiveButton("知道了", null).show();
     }

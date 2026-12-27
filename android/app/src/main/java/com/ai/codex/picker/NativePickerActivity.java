@@ -158,7 +158,7 @@ public final class NativePickerActivity extends Activity {
         if(!pending.add(dir))return;int serial=generation;PickerOrder rule=orders.forDir(dir);PickerTree.Listing cached=tree.cached(dir);
         io.execute(()->{List<PickerTree.Entry> result=Collections.emptyList();String error=null;
             try{result=cached==null?PickerTree.read(paths,dir,project,null):new ArrayList<>(cached.entries());
-                result.sort(rule.comparator());}catch(Exception e){error="此目录无法读取";}
+                rule.sort(result);}catch(Exception e){error="此目录无法读取";}
             List<PickerTree.Entry> found=result;String reason=error;
             runOnUiThread(()->{if(isDestroyed()||isFinishing()||serial!=generation)return;pending.remove(dir);tree.loaded(dir,found,rule,reason);render();});
         });

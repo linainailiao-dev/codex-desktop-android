@@ -1,8 +1,9 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import static com.ai.codex.nativechat.transport.Protocol.*;
 
 import com.ai.codex.nativechat.ChatSession.ThreadInfo;
+import com.ai.codex.nativechat.collections.VersionedList;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,7 +28,8 @@ final class ThreadHistory {
     private final Consumer<String> warn;
     private final LinkedHashMap<String, ThreadInfo> index = new LinkedHashMap<>();
     private final Map<String, ThreadInfo> changes = new HashMap<>();
-    private List<ThreadInfo> snapshot = List.of();
+    private VersionedList<ThreadInfo> snapshot = VersionedList.empty();
+    private final Map<String, Integer> positions = new HashMap<>();
     private final LinkedHashSet<String> pins;
     private String selected;
     private boolean selectionChecked;
@@ -43,7 +45,16 @@ final class ThreadHistory {
         selected = store.selectedThread();
     }
 
-    List<ThreadInfo> rows() { return snapshot; }
+    List<ThreadInfo> rows() {
+        // A burst of confirmed deletions preserves the order of all remaining entries.
+        // Compact only when publishing a new state. get(id) always reflects the latest reply.
+        if (snapshot.size() > index.size()) {
+            var kept = new ArrayList<ThreadInfo>(index.size());
+            for (var item : snapshot) if (index.containsKey(item.id())) kept.add(item);
+            freeze(kept);
+        }
+        return snapshot;
+    }
     boolean loading() { return loading; }
     boolean more() { return !cursor.isEmpty(); }
     ThreadInfo get(String id) { return index.get(id); }
@@ -87,7 +98,13 @@ final class ThreadHistory {
         for (var item : index.values()) if (!item.pinned()) ordinary.add(item);
         ordinary.sort((a, b) -> Long.compare(b.time(), a.time()));
         result.addAll(ordinary);
-        snapshot = List.copyOf(result);
+        freeze(result);
+    }
+
+    private void freeze(List<ThreadInfo> result) {
+        positions.clear();
+        for (int i = 0; i < result.size(); i++) positions.put(result.get(i).id(), i);
+        snapshot = VersionedList.copyOf(result);
     }
 
     void pin(String id, boolean enabled) {
@@ -113,9 +130,16 @@ final class ThreadHistory {
     }
 
     void put(ThreadInfo entry) {
-        index.put(entry.id(), entry);
-        if (loading) changes.put(entry.id(), entry);
-        publish();
+        String id = entry.id();
+        entry = entry.pin(pins.contains(id));
+        if (loading) changes.put(id, entry);
+        var old = index.get(id);
+        if (entry.equals(old)) return;
+        index.put(id, entry);
+        // Renames and metadata changes leave the stable time/pin order intact.
+        if (old != null && (entry.pinned() || entry.time() == old.time()))
+            snapshot = snapshot.replacing(positions.get(id), entry);
+        else publish();
     }
 
     void rename(String id, String name) {
@@ -128,7 +152,7 @@ final class ThreadHistory {
         if (id.equals(selected)) select("");
         if (pins.remove(id)) store.savePinnedThreads(List.copyOf(pins));
         if (loading) changes.put(id, null);
-        if (index.remove(id) != null) publish();
+        index.remove(id);
     }
 
     void fetch(boolean more) {

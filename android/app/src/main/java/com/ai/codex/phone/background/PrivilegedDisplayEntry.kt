@@ -82,7 +82,7 @@ object PrivilegedDisplayMain {
         // ActivityThread.systemMain() constructs Handlers, so prepare before systemContext().
         if (Looper.myLooper() == null) Looper.prepareMainLooper()
         val context = systemContext()
-        val core = PrivilegedDisplayHost(context)
+        val core = PrivilegedDisplayHost(context, rootPipe = Process.myUid() == 0)
         System.err.println("DSH_VDISPLAY_READY uid=${Process.myUid()} rev=${Proto.REVISION}")
         System.err.flush()
         val worker = Thread({ serve(core) }, "dsh-vdisplay")

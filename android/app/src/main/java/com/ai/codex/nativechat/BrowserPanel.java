@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.transport.Protocol;
+
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;

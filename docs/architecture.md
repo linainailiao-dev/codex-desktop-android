@@ -1,21 +1,72 @@
 # 运行架构
 
-从 1.0.0.1 开始，一个 APK 包含 Android 宿主、内嵌 Termux 命令环境，以及运行桌面前端的 Debian 环境。
+应用安装包名为 `com.ai.ncode`。宿主类与 JNI 仍使用 `com.ai.codex` 命名空间。原生完整版从桌面图标进入聊天，使用应用 UID 运行内嵌 Termux 和 Codex CLI。普通聊天无需启动 Debian、PRoot、X11 或 Electron。
+
+## 原生会话的数据流
 
 ```mermaid
 flowchart LR
-    A[Android 界面与生命周期] --> B[PRoot / Debian / Electron 桌面]
-    B --> C[stdio 中继]
-    C --> D[Android 同 UID 的 Termux CLI]
-    A --> N[Android 原生聊天]
-    N -->|app-server stdio| D
-    D --> E[Termux Bash、Node、Python、Git]
-    D --> F[Android MCP / 手机操控]
+    UI[NativeChatActivity] -->|用户操作| Service[NativeChatService]
+    Service --> Engine[NativeEngine 串行队列]
+    Engine <--> Transport[transport.AppServer]
+    Transport <--> CLI[Termux Codex CLI]
+    Engine --> Workspace[ChatWorkspace]
+    Workspace --> Session[ChatSession]
+    Session --> Progress[session.TurnProgress]
+    Session --> Timeline[timeline.Timeline]
+    Timeline --> Snapshot[不可变消息快照]
+    Snapshot --> Projection[timeline.MessageProjection]
+    Projection --> View[MessageList 可见行]
+    Session --> Usage[usage.TokenUsage]
+    Usage --> Store[(usage.UsageStore)]
+    Service -->|窗口可见性| Engine
 ```
 
-## 前端与后端
+[NativeEngine](../android/app/src/main/java/com/ai/codex/nativechat/NativeEngine.java) 持有本地 CLI 进程。标准输入、输出和诊断使用不同线程。输入队列有容量上限，诊断输出不进入会话。命令输出、账号请求和 SQLite 扫描分别有自己的执行路径。后台工作完成后回到串行队列修改会话状态。
 
-「Codex Native」的安装 ID 为 `com.ai.ncode`，宿主类和 JNI 命名空间保留 `com.ai.codex`。普通点击打开桌面，长按快捷方式打开[原生聊天](native-chat.md)。这两个前端通过应用私有文件锁串行使用同一套配置。原版应用有自己的 UID 和目录。新版使用 X11 显示号 `:3`、音频端口 14713–14715 和本机 HTTP 兼容端口 3091。
+[ChatWorkspace](../android/app/src/main/java/com/ai/codex/nativechat/ChatWorkspace.java) 负责选择会话、停放后台任务和分发 RPC。每个 [ChatSession](../android/app/src/main/java/com/ai/codex/nativechat/ChatSession.java) 只管理自己的对话。切换会话会递增选择版本，旧窗口迟到的操作不会落到新的会话。切换供应商时，连接版本作废，原连接的计时器和文件观察器一并释放。
+
+## 在哪里改代码
+
+源码目录从 [com/ai/codex](../android/app/src/main/java/com/ai/codex) 开始。下表列出原生入口的主要职责和对应检查。
+
+| 路径 | 职责 | 修改后优先检查 |
+| --- | --- | --- |
+| `termux` | 从签名包读取运行环境标识，核验安装记录和运行程序。安装时校验清单、压缩包及文件 | `RuntimeIdentityTest`、`tools/termux/verify_apk.py` |
+| `nativechat/transport` | 处理本地进程的 UTF-8 帧、通用协议字段和 BPS 事件行 | `NativeTransportTest`、`EventLinesTest` |
+| `nativechat/provider` | 管理供应商目录、账号存储、模型选择、BPS 请求和响应转换 | `ChatSessionTest`、本地 CLI 回归 |
+| `nativechat/session`、`scheduling` | 计算进度标签、静默核对和下次唤醒时间 | `TurnProgressTest`、`DeadlineAlarmTest` |
+| `nativechat/timeline`、`nativechat/collections` | 合并流式事件和分页历史，生成不可变行快照，处理图片和命令组 | `TimelineIncrementalTest` |
+| `nativechat/files`、`picker` | 解析附件和文件位置，读取只读源码，按系统语言排列目录 | `PickerOrderTest`、`DocumentImportTest` |
+| `nativechat/usage` | 区分累计计数与单轮增量，解析历史日志，分批提交数据库事务 | `UsageImportTest` |
+| `nativechat/skydive`、`phone` | 负责实时传输、屏幕状态核对、手势和权限生命周期 | `FrameLumaTest`、`PhoneTaskDeadlineTest` |
+| `nativechat` 中的界面与适配器 | 把用户操作交给服务，并渲染已发布的状态。`WorkbenchPanels` 在打开标签时创建页面 | `NativeChatUiTest`、[真机验收](native-chat.md#真机验收) |
+
+### 消息更新的边界
+
+- 引擎独占原始消息和流式缓冲区。`VersionedList` 用不可变页保存已完成的内容，最后一行单独存放。每个快照都能独立读取，更新不会串起历次快照。
+- 流式回复只更新末行时，只有同一不可变前缀才能走局部更新。分页、较早的消息被修改、命令标题变化、图片合并或会话重置时会重新投影。
+- 折叠命令收到输出时更新可复制的内容，无需重画标题。重新展开仍能获取最新输出。活动回到前台时主动请求最新状态。
+- [ThreadHistory](../android/app/src/main/java/com/ai/codex/nativechat/ThreadHistory.java) 保存会话顺序和索引。只改标题时替换所在页。批量删除仍逐条等待 CLI 确认，被确认删除的 ID 立即从索引移除，下一次发布再整理显示顺序。
+
+### 调度与功耗
+
+- `DeadlineAlarm` 由其串行队列持有。没有待办时撤销回调。RPC、权限变更、停止请求、任务静默核对和前台进度文字分别提供截止时间，取其中最早的一个。
+- 后台仍处理每条事件，审批、失败、重试和完成继续进入服务状态。隐藏会话的普通文本增量不会单独触发界面发布。等待用户确认时保留原有审批语义。
+- 手机操控依据任务到期、状态订阅和无障碍连接变化安排检查。断开连接且已有恢复权限时保留快速检查。缺少自动恢复权限时，额外保留每 30 秒一次的外部授权检查。暂停传输时取消 WebRTC 统计，锁屏和权限核对继续运行。
+- 黑屏探测优先对纹理做小尺寸亮度采样，疑似黑屏时再检查原图。仅探测路径使用缩小图像，视频编码尺寸和坐标换算仍基于用户选择的采集尺寸。
+
+### 安装与数据
+
+`generateRuntimeIdentity` 从完整的 `termux-runtime/manifest.json` 生成签名包内的 `identity.json`。普通启动比对安装记录、完整清单的预期摘要、目录和必需程序。解包前再按长度和 SHA-256 检查整份清单。原有安装记录、凭据目录和用量数据库格式均保留。
+
+历史用量导入先检查文件属性，读取期间不持有写事务。每批最多 32 条记录和完成标记。文件还在追加、被截断或数据库写入失败时，后续扫描仍可重试。日志只提取统计和时间字段。
+
+[本次性能数据](performance/1.0.0.52/README.md) · [复现实验](../tools/performance/README.md) · [构建指南](build.md)
+
+## 兼容桌面环境
+
+以下说明适用于保留桌面环境的旧安装和包含桌面载荷的构建。原生入口与桌面入口通过应用私有文件锁串行使用同一套配置。上游应用有独立的 UID 和目录。桌面使用 X11 显示号 `:3`、音频端口 14713–14715 和本机 HTTP 兼容端口 3091。
 
 Debian 负责 Linux ARM64 桌面、X11、图形、输入法和钥匙串。选项目目录和混选聊天引用时，Electron 请求 Android 原生选择器返回原路径；其他文件对话框沿用上游行为。项目命令交给 Termux CLI 的 `app-server`，由它处理工具协议、进程和审批。「视图 → 打开终端」的本地终端另连 Termux Bash 的真实 PTY，共用应用 UID、项目目录和工具前缀。
 

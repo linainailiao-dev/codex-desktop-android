@@ -1,5 +1,9 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.provider.ProviderDiscovery;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -96,8 +100,13 @@ public final class NativeChatService extends Service implements NativeEngine.Out
         refresh();
     }
 
+    void visible(Listener owner, boolean shown) {
+        if (listener == owner && engine != null && !closing) engine.visible(shown);
+    }
+
     void detach(Listener prior) {
         if (listener != prior) return;
+        visible(prior, false);
         listener = null;
         main.postDelayed(releaseIdle, 5000);
     }

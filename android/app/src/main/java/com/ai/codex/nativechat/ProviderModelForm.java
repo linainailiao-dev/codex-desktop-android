@@ -1,5 +1,9 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -15,7 +19,7 @@ final class ProviderModelForm {
     private final ProviderScreen owner;
     private final ProviderPage page;
     private final ProviderProfiles.Entry entry;
-    private final ChatSession.Model model;
+    private final Model model;
     private final ChatStyle ui;
     private EditText label, context;
     private CheckBox reasoning;
@@ -23,7 +27,7 @@ final class ProviderModelForm {
     private String level;
 
     ProviderModelForm(ProviderPage page, ProviderScreen owner, ProviderProfiles.Entry entry,
-                      ChatSession.Model model) {
+                      Model model) {
         this.page = page;
         this.owner = owner;
         this.entry = entry;

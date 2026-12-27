@@ -1,6 +1,6 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import static com.ai.codex.nativechat.transport.Protocol.*;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,7 +78,8 @@ final class ChatAccess {
         this.requirements = requirements;
     }
 
-    State state() { return new State(current, queued, updating != null, requirements.allowed, description); }
+    boolean applying() { return updating != null; }
+    State state() { return new State(current, queued, applying(), requirements.allowed, description); }
 
     void loadRequirements() { loadRequirements(rpc); }
 
@@ -220,6 +221,8 @@ final class ChatAccess {
         if (!matched) warn.accept("后端未采用所选权限，已显示实际生效的模式。");
         else if (next != null) next.run();
     }
+
+    long nextDeadline() { return updating == null ? Long.MAX_VALUE : deadline; }
 
     boolean expired() { return updating != null && now.getAsLong() >= deadline; }
 }

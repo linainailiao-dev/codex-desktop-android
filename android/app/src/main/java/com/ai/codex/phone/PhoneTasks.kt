@@ -118,7 +118,15 @@ class PhoneTasks(
         if (owner != null && currentLocked(owner)) lastCallAt = clock()
     }
 
-    /** Ends an idle task; returns whether one ended. Run periodically so listeners hear it in time. */
+    /** Recheck on the first expired millisecond. Pausing/resuming emits a lifecycle event. */
+    internal fun idleCheckIn(): Long = synchronized(lock) {
+        if (!active || paused) return@synchronized Long.MAX_VALUE
+        val remaining = idleMs - (clock() - lastCallAt).coerceAtLeast(0L) + 1L
+        // A long in-flight operation cannot expire. Recheck after its normal grace interval.
+        if (remaining <= 0L && inFlight > 0) 2_000L else remaining.coerceAtLeast(1L)
+    }
+
+    /** Ends an idle task and notifies listeners. A deadline is always rechecked under the lock. */
     fun expireIdle(): Boolean {
         synchronized(lock) {
             if (!idleLocked(clock())) return false

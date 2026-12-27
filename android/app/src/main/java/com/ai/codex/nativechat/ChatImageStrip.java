@@ -1,5 +1,8 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatImage;
+import com.ai.codex.nativechat.files.ViewedImages;
+
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;

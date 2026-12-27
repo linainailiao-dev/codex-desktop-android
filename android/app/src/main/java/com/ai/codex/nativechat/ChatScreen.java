@@ -1,9 +1,11 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.graphics.Insets;
 import android.os.Build;
 import android.text.Editable;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -54,6 +56,7 @@ final class ChatScreen {
     private final ImageButton history, create, attach, send, jump;
     final ImageButton menu;
     final EditText input;
+    final ComposerHint predictions;
     final ChatSidebar sidebar;
     final Workbench workbench;
     private TextView signIn;
@@ -175,7 +178,7 @@ final class ChatScreen {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64000)});
+        predictions = new ComposerHint(host, ui, input, () -> !attachments.isEmpty());
         ui.pad(input, 12, 9, 12, 6);
         LinearLayout editor = ui.row();
         editor.addView(input, ui.flex());
@@ -219,9 +222,13 @@ final class ChatScreen {
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
-            @Override public void afterTextChanged(Editable s) { sendState(); }
+            @Override public void afterTextChanged(Editable s) {
+                predictions.edited();
+                sendState();
+            }
         });
         input.setOnKeyListener((view, key, event) -> {
+            if (predictions.enter(event)) return true;
             if (key != KeyEvent.KEYCODE_ENTER || !event.isCtrlPressed()) return false;
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (working && canSteer) host.steer();
@@ -276,6 +283,7 @@ final class ChatScreen {
 
     void backgrounded() {
         // Leave the draft and selection intact, but don't let Android restore a focused editor.
+        predictions.focus(false);
         sidebar.backgrounded();
         workbench.backgrounded();
         if (!input.hasFocus()) return;
@@ -314,6 +322,7 @@ final class ChatScreen {
     }
 
     private void showFiles() {
+        predictions.edited();
         cards.bind(attachments);
         fileStrip.setVisibility(attachments.isEmpty() ? GONE : VISIBLE);
         sendState();
@@ -450,10 +459,10 @@ final class ChatScreen {
         previous = connected ? s : null;
         sidebar.changed(previous);
         workbench.changed(previous);
+        predictions.update(previous);
         boolean allowSteer = connected && !s.steerTurn().isEmpty();
         if (canSteer != allowSteer) {
             canSteer = allowSteer;
-            input.setHint(canSteer ? "补充要求，点「插话」发送" : "给 Codex 发送消息");
             sendState();
         }
         picker.changed(connected ? s : null);
@@ -462,7 +471,7 @@ final class ChatScreen {
         // Most running frames only contain text deltas. Refresh the controls
         // when a next-turn setting changes, otherwise leave the editor alone.
         if (connected && old != null && s.phase() == ChatSession.Phase.RUNNING && old.phase() == s.phase()
-                && old.threadId().equals(s.threadId()) && old.title().equals(s.title())
+                && old.selection() == s.selection() && old.threadId().equals(s.threadId()) && old.title().equals(s.title())
                 && old.prompt() == s.prompt() && old.message().equals(s.message())
                 && old.access().equals(s.access()) && old.retry().equals(s.retry())
                 && old.model().equals(s.model()) && old.effort().equals(s.effort())

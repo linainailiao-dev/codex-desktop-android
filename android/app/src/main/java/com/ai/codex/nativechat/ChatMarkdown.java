@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+
 import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Region;

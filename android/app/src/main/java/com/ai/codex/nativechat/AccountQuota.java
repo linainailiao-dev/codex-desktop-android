@@ -1,6 +1,8 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import com.ai.codex.nativechat.usage.Sub2Usage;
+
+import static com.ai.codex.nativechat.transport.Protocol.*;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

@@ -1,5 +1,8 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.usage.Sub2Usage;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -9,7 +12,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import com.ai.codex.R;
-import static com.ai.codex.nativechat.TokenUsage.number;
+import static com.ai.codex.nativechat.usage.TokenUsage.number;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -280,18 +283,59 @@ final class QuotaDialog {
             var data = ui.row();
             data.setBaselineAligned(false);
             ui.pad(data, 0, 12, 0, 4);
-            data.addView(metric("输入", last.input(), "缓存", last.cached()), ui.flex());
+            data.addView(metric("输入", last.input(), "缓存", last.cacheReported() ? last.cached() : -1), ui.flex());
             data.addView(metric("输出", last.output(), "推理", last.reasoning()), ui.flex());
             card.addView(data, -1, -2);
         }
-        if (ctx.configured()) note(card, "采用模型设置的上限 " + number(ctx.limit()) + " Token。", ui.muted);
         if (ctx.total() != null) stat(card, "会话累计", number(ctx.total().tokens()) + " Token");
+        if (ctx.configured()) note(card, "采用模型设置的上限 " + number(ctx.limit()) + " Token。", ui.muted);
+        addCacheRates(card, ctx);
+    }
+
+    private void addCacheRates(LinearLayout card, TokenUsage.Context ctx) {
+        var section = ui.column();
+        ui.pad(section, 0, 10, 0, 0);
+        card.addView(section, -1, -2);
+        ui.divider(section, 0);
+        var heading = ui.row();
+        ui.pad(heading, 0, 12, 0, 5);
+        var title = ui.label("缓存命中率", 15, ui.ink, true);
+        title.setAccessibilityHeading(true);
+        heading.addView(title);
+        var formula = ui.label("缓存输入 / 总输入", 12, ui.muted, false);
+        formula.setGravity(Gravity.END);
+        ui.pad(formula, 8, 0, 0, 0);
+        heading.addView(formula, ui.flex());
+        section.addView(heading, -1, -2);
+        cacheRow(section, "最近请求", ctx.last());
+        cacheRow(section, "会话累计", ctx.total());
+    }
+
+    private void cacheRow(LinearLayout parent, String scope, TokenUsage.Counts counts) {
+        double ratio = counts == null ? -1 : counts.cacheRatio();
+        String value = counts == null ? "—" : counts.cachePercent();
+        var row = ui.row();
+        ui.pad(row, 0, 4, 0, 4);
+        var label = ui.label(scope, 13, ui.muted, false);
+        ui.pad(label, 0, 0, 12, 0);
+        row.addView(label);
+        var meter = new MeterBar(ui, ratio, ui.accent);
+        if (ratio < 0) meter.setVisibility(View.INVISIBLE);
+        row.addView(meter, new LinearLayout.LayoutParams(0, ui.dp(6), 1));
+        var amount = ui.numeric(value, 15, ratio > 0 ? ui.accent : ratio == 0 ? ui.ink : ui.muted);
+        amount.setGravity(Gravity.END);
+        ui.pad(amount, 8, 0, 0, 0);
+        amount.setMinWidth(ui.dp(8) + (int) Math.ceil(amount.getPaint().measureText(">99.9%")));
+        row.addView(amount);
+        row.setContentDescription(scope + "缓存命中率" + (ratio < 0 ? "暂无数据"
+                : value + "，输入 " + number(counts.input()) + "，其中缓存 " + number(counts.cached())));
+        parent.addView(row, -1, -2);
     }
 
     private LinearLayout metric(String name, long n, String sub, long included) {
         var col = ui.column();
         col.addView(ui.label(name + "  " + number(n), 14, ui.ink, true));
-        col.addView(ui.label("含" + sub + " " + number(included), 12, ui.muted, false));
+        col.addView(ui.label("含" + sub + " " + (included < 0 ? "—" : number(included)), 12, ui.muted, false));
         return col;
     }
 

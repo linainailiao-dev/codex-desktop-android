@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.transport.Protocol;
+
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
@@ -22,6 +24,7 @@ final class SettingsSheet {
     private final ChatStyle ui;
     private final PluginPage plugins;
     private final UsagePage usage;
+    final SkydivePanel phone;
     private Dialog dialog;
     private AlertDialog child;
     private SettingsLayout page;
@@ -35,6 +38,7 @@ final class SettingsSheet {
         this.ui = ui;
         plugins = new PluginPage(host, ui);
         usage = new UsagePage(host, ui);
+        phone = new SkydivePanel(host, ui);
     }
 
     boolean showing() { return dialog != null && dialog.isShowing(); }
@@ -53,6 +57,7 @@ final class SettingsSheet {
             if (d == dialog) {
                 plugins.close();
                 usage.close();
+                phone.close();
                 dialog = null;
                 page = null;
                 content = null;
@@ -76,6 +81,7 @@ final class SettingsSheet {
     void close() {
         plugins.close();
         usage.close();
+        phone.close();
         if (child != null) child.dismiss();
         if (dialog != null) dialog.dismiss();
         child = null;
@@ -89,6 +95,7 @@ final class SettingsSheet {
         state = next;
         plugins.changed(next);
         usage.changed(next);
+        phone.changed(next);
         if (old != null && !old.profiles().active().equals(next.profiles().active())) {
             unsavedPrompt = null;
             if (child != null) child.dismiss();
@@ -124,6 +131,8 @@ final class SettingsSheet {
         row(R.drawable.ic_chat_layers, "模型与供应商", who + (model.isBlank() ? "" : " · " + model), true, host::providers);
         option(R.drawable.ic_chat_idea, "思考摘要", "model_reasoning_summary", editable);
         option(R.drawable.ic_chat_reply, "回复详细程度", "model_verbosity", editable);
+        choice(R.drawable.ic_chat_prediction, "输入预测", host.predictionsEnabled() ? "已开启" : "已关闭",
+                true, this::predictions);
 
         section("插件与用量");
         row(R.drawable.ic_chat_plugin, "插件", "管理已安装的插件，浏览插件市场", true, () -> plugins.open(state));
@@ -139,6 +148,7 @@ final class SettingsSheet {
         option(R.drawable.ic_chat_shield, "命令审批", "approval_policy", editable);
         hint("命令审批是新对话的默认设置。点击输入框旁的权限按钮可单独切换当前对话的权限模式。Android 系统授权不受影响。", false);
         section("应用");
+        row(R.drawable.ic_chat_phone, "手机操控", "Skydive 实时看屏、多指触控与 Root 授权", true, () -> phone.open(state));
         row(R.drawable.ic_chat_phone, "Android 工具", "权限、运行环境与诊断", true, () -> host.startActivity(new Intent(host, AndroidToolsActivity.class)));
         row(R.drawable.ic_chat_display, "桌面显示与输入", "打开原有的 Codex 桌面设置", true, () ->
                 host.startActivity(new Intent().setClassName(host, "com.termux.x11.LoriePreferences")));
@@ -217,6 +227,18 @@ final class SettingsSheet {
                 host.act(s -> s.settings.option(config.version(), key, values.get(i)));
             }).setNegativeButton("取消", null));
         });
+    }
+
+    private void predictions() {
+        boolean on = host.predictionsEnabled();
+        show(ui.dialog("输入预测")
+                .setMessage("Codex 回复结束后，输入框里会用灰字建议下一句话。按回车填入草稿，编辑后再发送。直接打字即可忽略。\n\n"
+                        + "每轮最多向当前模型请求一次预测，可能额外消耗 Token 或账号额度。未发送的草稿不会用于预测。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton(on ? "关闭预测" : "开启预测", (d, i) -> {
+                    host.predictionsEnabled(!on);
+                    if (showing()) render();
+                }));
     }
 
     private void prompt() {

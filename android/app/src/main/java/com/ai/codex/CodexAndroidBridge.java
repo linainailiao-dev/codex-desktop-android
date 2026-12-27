@@ -57,6 +57,9 @@ public final class CodexAndroidBridge {
                     reply = new JSONObject().put("ok", false).put("error", blocked.getMessage());
                 } catch (SecurityException error) {
                     reply = new JSONObject().put("ok", false).put("error", "permission_required");
+                } catch (LinkageError unavailable) {
+                    // A component that cannot be loaded must not bring down the chat process.
+                    reply = new JSONObject().put("ok", false).put("error", "android_component_unavailable");
                 } catch (Exception error) {
                     // Only explicitly bounded error codes, never raw platform exceptions/data.
                     String code = error.getMessage();

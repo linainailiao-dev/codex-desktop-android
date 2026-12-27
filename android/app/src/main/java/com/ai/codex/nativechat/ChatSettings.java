@@ -1,6 +1,9 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+
+import static com.ai.codex.nativechat.transport.Protocol.*;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -156,7 +159,7 @@ final class ChatSettings {
         write(expected, Map.of(key, value));
     }
 
-    void model(String expected, List<ChatSession.Model> available, String id, String effort) {
+    void model(String expected, List<Model> available, String id, String effort) {
         if (id.isEmpty() && effort.isEmpty()) {
             write(expected, Map.of(MODEL, "", EFFORT, ""));
             return;

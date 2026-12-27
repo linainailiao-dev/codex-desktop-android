@@ -1,5 +1,10 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.files.ViewerSource;
+import com.ai.codex.nativechat.files.ViewerSyntax;
+import com.ai.codex.nativechat.timeline.Timeline;
+
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -277,7 +282,12 @@ final class FilePanel {
     private void refreshList() {
         var rows = state == null ? List.<Timeline.Row>of() : state.rows();
         if (rows == displayed) return;
+        var previous = displayed;
         displayed = rows;
+        if (com.ai.codex.nativechat.collections.VersionedList.samePrefix(previous, rows)) {
+            int last = rows.size() - 1;
+            if (previous.get(last).files().equals(rows.get(last).files())) return;
+        }
         var entries = new LinkedHashMap<String,List<ChatFiles.Spot>>();
         for (int i = rows.size() - 1; i >= 0 && entries.size() < 20; i--) {
             var files = rows.get(i).files();

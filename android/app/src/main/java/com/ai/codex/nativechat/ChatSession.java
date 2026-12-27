@@ -1,6 +1,13 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.Protocol.*;
+import com.ai.codex.nativechat.files.ChatImage;
+import com.ai.codex.nativechat.provider.Model;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.session.TurnProgress;
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.usage.TokenUsage;
+
+import static com.ai.codex.nativechat.transport.Protocol.*;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -26,37 +33,6 @@ final class ChatSession {
         }
         ThreadInfo rename(String name) { return new ThreadInfo(id, name, cwd, time, projectId, pinned, branch); }
     }
-    record Model(String id, String name, List<String> efforts, String defaultEffort, boolean preferred, String fastTier) {
-        Model(String id, String name, List<String> efforts, String defaultEffort, boolean preferred) {
-            this(id, name, efforts, defaultEffort, preferred, "");
-        }
-        String defaultLevel() {
-            if (efforts.contains(defaultEffort)) return defaultEffort;
-            return efforts.isEmpty() ? "" : efforts.get(0);
-        }
-
-        String level(String preferredLevel) {
-            return efforts.contains(preferredLevel) ? preferredLevel : defaultLevel();
-        }
-
-        static String fastTier(JSONObject row) {
-            JSONArray tiers = array(row, "serviceTiers");
-            for (int i = 0; i < tiers.length(); i++) {
-                var tier = tiers.optJSONObject(i);
-                String id = str(tier, "id");
-                if (isFast(id) || (str(tier, "name").equalsIgnoreCase("Fast")
-                        && id.matches("[a-zA-Z0-9_-]{1,64}") && !id.equals("default"))) return id;
-            }
-            JSONArray legacy = array(row, "additionalSpeedTiers");
-            for (int i = 0; i < legacy.length(); i++)
-                if (isFast(legacy.optString(i))) return "priority";
-            return "";
-        }
-    }
-
-    private static boolean isFast(String tier) {
-        return "fast".equalsIgnoreCase(tier) || "priority".equalsIgnoreCase(tier);
-    }
     record State(Phase phase, String message, String cwd, String threadId, String title, String model,
                  String effort, ChatAccess.State access, String acceptedDraft, List<Timeline.Row> rows,
                  List<ThreadInfo> history, boolean loadingHistory, boolean moreHistory,
@@ -64,7 +40,8 @@ final class ChatSession {
                  UserRequest prompt, String projectId, ProjectCatalog.State projects, ChatSettings.State settings,
                  CodexAccount.State account, String progress, String retry,
                  String steerTurn, String rejectedDraft, boolean fast, long selection,
-                 Map<String, ChatWorkspace.Task> tasks, boolean steering, ProviderProfiles.State profiles, TokenUsage.Context usage) {
+                 Map<String, ChatWorkspace.Task> tasks, boolean steering, ProviderProfiles.State profiles, TokenUsage.Context usage,
+                 ComposerPrediction.State prediction) {
         Model currentModel() {
             for (Model entry : models)
                 if (model.isEmpty() ? entry.preferred() : entry.id().equals(model)) return entry;
@@ -125,6 +102,7 @@ final class ChatSession {
     private final LinkedList<UserRequest> requests = new LinkedList<>();
     private final TokenUsage usage;
     private final Timeline timeline = new Timeline();
+    final ComposerPrediction prediction = new ComposerPrediction(this);
     private final ThreadHistory history;
     private DeleteBatch deleting;
     private long stopDeadline;
@@ -139,19 +117,12 @@ final class ChatSession {
     private String threadTier = "";
     private String waitingForFast;
     private boolean livePending, liveDirty;
-    private long liveNoticeUntil;
-    private String liveNotice = "";
+    private final TurnProgress progress;
     private boolean loadingEarlier;
     private String projectId = "";
     private String nextDraft = "";
-    private long lastActivity, nextProbe, progressRevision, outputTokens = -1;
     private String providerIssue = "";
-    private String stage = "", health = "", waitingFor = "";
-    private boolean probing;
     private String steering = "", rejectedDraft = "";
-    private final Map<String, String> activeTools = new LinkedHashMap<>();
-    private String retry = "";
-    private int retries;
 
     ChatSession(String prefix, String cwd, Projects projects, Consumer<String> wire, LongSupplier now) {
         this(new ChatWorkspace(prefix, projects, wire, now), cwd);
@@ -165,6 +136,7 @@ final class ChatSession {
         prefix = workspace.prefix;
         projects = workspace.projects;
         now = workspace.now;
+        progress = new TurnProgress(now);
         history = workspace.history;
         catalog = workspace.catalog;
         account = workspace.account;
@@ -177,7 +149,7 @@ final class ChatSession {
     String id() { return thread; }
     void warn(String text) { message = text; }
     boolean working() { return phase == Phase.SENDING || phase == Phase.RUNNING || phase == Phase.STOPPING; }
-    boolean busy() { return working() || (phase != Phase.FAILED && access.state().applying()); }
+    boolean busy() { return working() || (phase != Phase.FAILED && access.applying()); }
 
     void readyForInput() {
         phase = Phase.READY;
@@ -211,15 +183,14 @@ final class ChatSession {
         if (thread.isEmpty()) restoreDraft();
     }
 
-    void describe(Map<String, ChatWorkspace.Task> tasks) {
-        if (thread.isEmpty()) return;
+    ChatWorkspace.Task describe() {
         // thread/list can lag the first turn or omit a task beyond the current page.
         if (history.get(thread) == null)
             history.put(new ThreadInfo(thread, title.isBlank() ? "新对话" : title, cwd,
                     System.currentTimeMillis() / 1000, projectId));
-        tasks.put(thread, phase == Phase.STOPPING ? ChatWorkspace.Task.STOPPING
-                : !requests.isEmpty() || !waitingFor.isEmpty() ? ChatWorkspace.Task.WAITING
-                : working() ? ChatWorkspace.Task.RUNNING : outcome);
+        return phase == Phase.STOPPING ? ChatWorkspace.Task.STOPPING
+                : !requests.isEmpty() || progress.waiting() ? ChatWorkspace.Task.WAITING
+                : working() ? ChatWorkspace.Task.RUNNING : outcome;
     }
 
     private String effectiveModel(String id) {
@@ -237,7 +208,7 @@ final class ChatSession {
     private String speedFor(String id, String inherited) {
         if (workspace.profiles.active().direct()) return "";
         if (Boolean.FALSE.equals(fastPreference)) return "default";
-        if (fastPreference == null && !isFast(inherited)) return "";
+        if (fastPreference == null && !Model.isFast(inherited)) return "";
         for (var option : workspace.models) {
             if (!option.id().equals(id)) continue;
             if (option.fastTier().isEmpty()) return "default";
@@ -255,7 +226,7 @@ final class ChatSession {
         String effective = effectiveModel(selected);
         String speed = speedFor(effective, inherited);
         boolean fast = !workspace.profiles.active().direct()
-                && (speed.isEmpty() ? isFast(inherited) : !speed.equals("default"));
+                && (speed.isEmpty() ? Model.isFast(inherited) : !speed.equals("default"));
         var context = usage.context();
         if (context.limit() == 0)
             context = context.withDefault(effective, workspace.profiles.active().spec(effective).context());
@@ -263,8 +234,8 @@ final class ChatSession {
                 useDefaults ? workspace.preferredEffort(effective, defaults.get(ChatSettings.EFFORT)) : effort, access.state(), acceptedDraft, timeline.snapshot(),
                 history.rows(), history.loading(), history.more(), loadingEarlier,
                 !turnsCursor.isEmpty(), workspace.models, workspace.loadingModels, requests.peek(), projectId, catalog.state(), defaults,
-                account.state(), progressLabel(), retry, steerTurn(), rejectedDraft, fast, workspace.selection, tasks,
-                !steering.isEmpty(), workspace.profiles, context);
+                account.state(), progressLabel(), progress.retry(), steerTurn(), rejectedDraft, fast, workspace.selection, tasks,
+                !steering.isEmpty(), workspace.profiles, context, prediction.state());
     }
 
     void connect() { connect(null); }
@@ -316,9 +287,10 @@ final class ChatSession {
     void disconnected(String reason) {
         timeline.unwatch();
         workspace.retire(this);
+        prediction.clear();
         waitingForFast = null;
         outcome = ChatWorkspace.Task.FAILED;
-        waitingFor = retry = "";
+        progress.reset();
         requests.clear();
         loadingEarlier = false;
         phase = Phase.FAILED;
@@ -333,6 +305,18 @@ final class ChatSession {
     }
 
     boolean checkTimeouts() { return workspace.checkTimeouts(); }
+
+    /** Elapsed realtime, or no alarm. Hidden conversations still probe and enforce deadlines. */
+    long nextDeadline(boolean visible) {
+        if (phase == Phase.FAILED) return Long.MAX_VALUE;
+        long due = access.nextDeadline();
+        if (phase == Phase.STOPPING) due = Math.min(due, stopDeadline);
+        if (turn.isEmpty() || (phase != Phase.RUNNING && phase != Phase.STOPPING) || !requests.isEmpty())
+            return due;
+        boolean timer = visible && phase == Phase.RUNNING && waitingForFast == null
+                && !livePending && steering.isEmpty();
+        return Math.min(due, progress.nextDeadline(timer));
+    }
 
     boolean checkDeadline() {
         if (phase == Phase.FAILED) return false;
@@ -366,14 +350,14 @@ final class ChatSession {
             return;
         }
         requests.add(request);
-        activity("等待你的确认");
+        progress.activity("等待你的确认");
     }
 
     void answer(UserRequest request, boolean allow, List<String> answers) {
         if (request == null || request != requests.peek()) return;
         requests.remove();
         send(object("id", request.id, "result", request.result(allow, answers)));
-        activity("正在继续任务");
+        progress.activity("正在继续任务");
     }
 
     void history(boolean more) {
@@ -576,6 +560,7 @@ final class ChatSession {
     }
 
     void invalidateModels() {
+        prediction.clear();
         if (thread.isEmpty()) restoreDraft();
         else fastPreference = workspace.recallFast(thread);
         if (waitingForFast != null) cancelFastWait("账号或渠道已变化，草稿已保留，请重新发送。");
@@ -628,6 +613,7 @@ final class ChatSession {
                 || (!level.isEmpty() && !selected.efforts().contains(level))) return;
         if (state().fast() && selected.fastTier().isEmpty()) message = FAST_UNAVAILABLE;
         else if (!selected.fastTier().isEmpty() && message.equals(FAST_UNAVAILABLE)) message = "";
+        if (!model.equals(selected.id())) prediction.clear();
         model = selected.id();
         effort = level;
         remembered = true;
@@ -670,15 +656,12 @@ final class ChatSession {
             boolean applied = error == null && "applied".equals(str(result, "status"));
             if (applied) {
                 String nextModel = str(patch, "model");
-                if (!activeTools.isEmpty() || !requests.isEmpty() || !waitingFor.isEmpty()) usage.model(nextModel);
+                if (progress.usingTool() || !requests.isEmpty() || progress.waiting()) usage.model(nextModel);
                 else usage.nextModel(nextModel);
             }
             if (liveDirty) { publishSelection(); return; }
-            if (applied) {
-                liveNotice = "设置已更新，后续模型请求生效";
-                liveNoticeUntil = now.getAsLong() + 3200;
-            } else {
-                liveNoticeUntil = 0;
+            progress.applied(applied);
+            if (!applied) {
                 message = "未确认本次任务的设置变化，已保留选择供下次发送使用。"
                         + (error == null ? "" : " " + limit(error, 140));
             }
@@ -690,6 +673,7 @@ final class ChatSession {
         // In particular, an old cancel action must never restore a broader mode.
         if (!thread.equals(threadId) || !cwd.equals(directory) || !access.state().equals(expected)
                 || !state().canChangeAccess()) return;
+        prediction.clear();
         access.select(thread, selected, phase == Phase.RUNNING);
         if (phase == Phase.RUNNING && access.state().queued() != null) stop();
     }
@@ -775,20 +759,21 @@ final class ChatSession {
     }
 
     void leave() {
+        prediction.clear();
         workspace.retire(this);
         if (!thread.isEmpty()) workspace.global("thread/unsubscribe", object("threadId", thread), (r, e) -> { });
         clearThread();
     }
 
     private void clearThread() {
+        prediction.clear();
         timeline.unwatch();
         if (this == workspace.current) workspace.selection++;
         livePending = liveDirty = false;
-        liveNoticeUntil = 0;
         usage.thread("", false);
         thread = title = turnsCursor = message = turn = finished = "";
-        acceptedDraft = rejectedDraft = steering = nextDraft = retry = waitingFor = "";
-        activeTools.clear();
+        acceptedDraft = rejectedDraft = steering = nextDraft = "";
+        progress.reset();
         model = effort = "";
         remembered = false;
         fastPreference = null;
@@ -817,7 +802,7 @@ final class ChatSession {
         var config = settings.state();
         try {
             if (config.loaded() || !selected.active().primary())
-                params.put("modelProvider", selected.provider(config));
+                params.put("modelProvider", selected.provider(config.provider()));
             if (!params.has("model")) {
                 String preferred = choice == null ? config.get(ChatSettings.MODEL) : choice.model();
                 if (preferred.isEmpty() && selected.api()) preferred = selected.active().modelIds().get(0);
@@ -834,7 +819,7 @@ final class ChatSession {
         String provider = str(result, "modelProvider");
         var profiles = workspace.profiles;
         if (profiles.active().primary() && (provider.isBlank() || !settings.state().loaded())) return true;
-        return profiles.provider(settings.state()).equals(provider)
+        return profiles.provider(settings.state().provider()).equals(provider)
                 && (!profiles.api() || profiles.active().modelIds().contains(str(result, "model")));
     }
 
@@ -922,6 +907,7 @@ final class ChatSession {
         }
         if (text.length() > 64000) { message = "消息过长，请分段发送。"; return; }
         if (!validProject(cwd)) { message = "项目已移动或授权已失效，请重新选择。"; return; }
+        prediction.clear();
         message = "";
         nextDraft = draftId;
         phase = Phase.SENDING;
@@ -1006,12 +992,8 @@ final class ChatSession {
         usage.begin(id, model, now.getAsLong());
         timeline.watch();
         providerIssue = "";
-        waitingFor = "";
-        outputTokens = -1;
-        activeTools.clear();
-        retries = 0;
-        probing = false;
-        activity("等待模型响应");
+        progress.reset();
+        progress.activity("等待模型响应");
         if (phase == Phase.STOPPING) interrupt();
         else phase = Phase.RUNNING;
     }
@@ -1036,17 +1018,9 @@ final class ChatSession {
         });
     }
 
-    private void activity(String label) {
-        stage = label;
-        retry = health = "";
-        lastActivity = now.getAsLong();
-        nextProbe = lastActivity + 20000;
-        progressRevision++;
-    }
-
     private String steerTurn() {
         return phase == Phase.RUNNING && requests.isEmpty()
-                && steering.isEmpty() && waitingFor.isEmpty() ? turn : "";
+                && steering.isEmpty() && !progress.waiting() ? turn : "";
     }
 
     // Explicitly target the current turn. Never fall back to interrupting or starting another task.
@@ -1066,7 +1040,7 @@ final class ChatSession {
             steering = "";
             if (error == null && expectedTurn.equals(str(result, "turnId"))) {
                 acceptedDraft = draftId;
-                activity("已提交插话");
+                progress.activity("已提交插话");
             } else {
                 rejectedDraft = draftId;
                 message = "未能确认插话，已保留草稿。请核对会话后重试。" + (error == null ? "" : " " + limit(error, 140));
@@ -1079,25 +1053,16 @@ final class ChatSession {
         if (phase != Phase.RUNNING) return "";
         if (!steering.isEmpty()) return "正在发送插话…";
         if (livePending) return "正在更新当前任务设置…";
-        if (now.getAsLong() < liveNoticeUntil) return liveNotice;
-        long current = now.getAsLong();
-        long silence = (current - lastActivity) / 1000;
-        if (!waitingFor.isEmpty()) return waitingFor;
-        if (probing && silence >= 35) return "核对任务状态 · " + silence + " 秒无进度";
-        if (!health.isEmpty()) return health + " · " + silence + " 秒无进度";
-        String label = activeTools.isEmpty() ? stage : "正在使用 " + activeTools.values().iterator().next();
-        if (activeTools.size() > 1) label += " 等 " + activeTools.size() + " 项";
-        if (silence >= 20) return (activeTools.isEmpty() ? "等待新输出" : label) + " · " + silence + " 秒无更新";
-        return silence < 3 ? label : label + " · " + silence + " 秒无更新";
+        return progress.label();
     }
 
     private void readWaitingFlags(JSONObject status) {
-        waitingFor = "";
+        progress.waiting("");
         JSONArray flags = array(status, "activeFlags");
         for (int i = 0; i < flags.length(); i++) {
             switch (flags.optString(i)) {
-                case "waitingOnApproval" -> waitingFor = "Codex 正在等待批准";
-                case "waitingOnUserInput" -> waitingFor = "Codex 正在等待用户输入";
+                case "waitingOnApproval" -> progress.waiting("Codex 正在等待批准");
+                case "waitingOnUserInput" -> progress.waiting("Codex 正在等待用户输入");
             }
         }
     }
@@ -1107,19 +1072,15 @@ final class ChatSession {
     boolean checkProgress() {
         if (turn.isEmpty() || (phase != Phase.RUNNING && phase != Phase.STOPPING)) return false;
         if (!requests.isEmpty()) return false;
-        long current = now.getAsLong();
-        if (!probing && current >= nextProbe) {
-            probing = true;
+        if (progress.probeDue()) {
             String owner = thread, id = turn;
-            long revision = progressRevision;
+            long revision = progress.startProbe();
             rpc("thread/read", object("threadId", owner, "includeTurns", false), (result, error) -> {
                 if (!sameTurn(owner, id)) return;
-                probing = false;
-                if (revision != progressRevision) return;
-                nextProbe = now.getAsLong() + 30000;
+                if (!progress.finishProbe(revision)) return;
                 JSONObject info = result == null ? null : result.optJSONObject("thread");
                 if (error != null || !owner.equals(str(info, "id"))) {
-                    health = "未确认后端状态";
+                    progress.health("未确认后端状态");
                     return;
                 }
                 JSONObject status = info.optJSONObject("status");
@@ -1127,10 +1088,10 @@ final class ChatSession {
                 switch (str(status, "type")) {
                     case "idle", "systemError", "notLoaded" -> recoverTurn(owner, id, revision);
                     case "active" -> {
-                        health = "";
-                        if (waitingFor.isEmpty()) checkActiveTurn(owner, id, revision);
+                        progress.health("");
+                        if (!progress.waiting()) checkActiveTurn(owner, id, revision);
                     }
-                    default -> health = "正在等待后端";
+                    default -> progress.health("正在等待后端");
                 }
             });
         }
@@ -1144,12 +1105,11 @@ final class ChatSession {
     // "active" covers the whole thread, including unrelated background work.
     // Look up this turn explicitly before deciding whether to recover a missed completion.
     private void checkActiveTurn(String owner, String id, long revision) {
-        probing = true;
+        progress.startProbe();
         rpc("thread/turns/list", object("threadId", owner, "itemsView", "notLoaded",
                 "limit", 2, "sortDirection", "desc"), (page, error) -> {
             if (!sameTurn(owner, id)) return;
-            probing = false;
-            if (revision != progressRevision || error != null) return;
+            if (!progress.finishProbe(revision) || error != null) return;
             JSONObject saved = findTurn(page, id);
             if (saved == null) return;
             String status = str(saved, "status");
@@ -1175,35 +1135,33 @@ final class ChatSession {
     }
 
     private void syncReplies(String owner, String id, long revision) {
-        probing = true;
+        progress.startProbe();
         rpc("thread/items/list", object("threadId", owner, "turnId", id, "limit", 8, "sortDirection", "desc",
                 "deferOutput", object("commandExecution", true, "mcpToolCall", true)), (page, error) -> {
             if (!sameTurn(owner, id)) return;
-            probing = false;
-            if (revision != progressRevision || error != null) return;
+            if (!progress.finishProbe(revision) || error != null) return;
             JSONArray data = array(page, "data");
             for (int i = data.length() - 1; i >= 0; i--) {
                 JSONObject entry = data.optJSONObject(i);
                 if (!id.equals(str(entry, "turnId")) || entry.isNull("completedAtMs")) continue;
                 if (timeline.restoreReply(id, entry.optJSONObject("item"))) {
                     providerIssue = "";
-                    activity("已同步文字回复");
+                    progress.activity("已同步文字回复");
                 }
             }
         });
     }
 
     private void recoverTurn(String owner, String id, long revision) {
-        probing = true;
-        health = "正在同步结果";
+        progress.startProbe();
+        progress.health("正在同步结果");
         rpc("thread/turns/list", object("threadId", owner, "itemsView", "full", "limit", 2,
                 "sortDirection", "desc"), (result, error) -> {
             if (!sameTurn(owner, id)) return;
-            probing = false;
-            if (revision != progressRevision) return;
+            if (!progress.finishProbe(revision)) return;
             JSONObject saved = findTurn(result, id);
             if (error != null || saved == null || !terminal(str(saved, "status"))) {
-                health = "等待任务结果";
+                progress.health("等待任务结果");
                 return;
             }
             JSONArray items = array(saved, "items");
@@ -1215,7 +1173,6 @@ final class ChatSession {
     private void complete(JSONObject data) {
         workspace.retire(this, "turn/interrupt", "turn/steer", "turn/settings/update");
         livePending = liveDirty = false;
-        liveNoticeUntil = 0;
         outcome = switch (str(data, "status")) {
             case "failed" -> ChatWorkspace.Task.FAILED;
             case "interrupted" -> ChatWorkspace.Task.STOPPED;
@@ -1227,6 +1184,9 @@ final class ChatSession {
         timeline.finish(data);
         timeline.usage(turn, usage.complete(data, now.getAsLong()));
         finished = turn;
+        if ("completed".equals(str(data, "status")) && phase != Phase.STOPPING && !workspace.closing
+                && access.state().queued() == null && steering.isEmpty() && timeline.hasReply(turn))
+            prediction.offer(turn);
         boolean resume = phase == Phase.STOPPING && access.state().queued() != null
                 && outcome == ChatWorkspace.Task.STOPPED && !workspace.closing;
         if (resume) timeline.notice("status/" + finished, "已停止上一轮以切换权限");
@@ -1237,8 +1197,7 @@ final class ChatSession {
         }
         turn = "";
         requests.clear();
-        activeTools.clear();
-        retry = health = waitingFor = "";
+        progress.reset();
         phase = Phase.READY;
         if (access.state().queued() != null && !workspace.closing) {
             String owner = thread, prior = finished;
@@ -1280,67 +1239,73 @@ final class ChatSession {
         };
     }
 
-    private void showRetry(String detail, boolean retryConfirmed) {
-        String reason = detail.toLowerCase(java.util.Locale.ROOT);
-        boolean connection = reason.contains("connect") || reason.contains("network")
-                || reason.contains("stream") || reason.contains("重连") || reason.contains("网络");
-        if (!retryConfirmed && !reason.contains("reconnecting") && !reason.contains("正在重连")) return;
-        activity("等待模型响应");
-        String cause = retryConfirmed ? providerIssue : "";
-        if (!cause.isEmpty()) connection = cause.contains("连接") || cause.contains("断开");
-        retry = (cause.isEmpty() ? "" : cause + " · ")
-                + (connection ? "正在重连" : "正在重试") + " · 第 " + (++retries) + " 次";
-    }
-
-    void notification(String method, JSONObject params) {
-        if (phase == Phase.FAILED) return;
+    /** Every event is reduced, even when it does not require a publication to the activity. */
+    boolean notification(String method, JSONObject params, boolean visible) {
+        if (phase == Phase.FAILED) return false;
         if ("warning".equals(method) && !turn.isEmpty()) {
-            showRetry(str(params, "message"), false);
-            return;
+            progress.retry(str(params, "message"), false, providerIssue);
+            return true;
         }
         if ("thread/closed".equals(method)) {
             if (!turn.isEmpty()) disconnected("当前会话已断开，请重新连接后查看历史记录。");
-            return;
+            return true;
         }
         if ("thread/status/changed".equals(method)) {
             if (!turn.isEmpty()) readWaitingFlags(params.optJSONObject("status"));
             String status = str(params.optJSONObject("status"), "type");
             if (!turn.isEmpty() && ("idle".equals(status) || "systemError".equals(status))) {
                 // Let the usual turn/completed event win before doing a recovery read.
-                nextProbe = Math.min(nextProbe, now.getAsLong() + 1200);
+                progress.probeSoon(1200);
             }
-            return;
+            return true;
         }
         if ("thread/settings/updated".equals(method)) {
             JSONObject updated = params.optJSONObject("threadSettings");
             if (updated != null && updated.has("serviceTier")) threadTier = str(updated, "serviceTier");
             access.updated(updated);
-            return;
+            return true;
         }
         if ("serverRequest/resolved".equals(method)) {
-            if (requests.removeIf(q -> q.id.equals(params.opt("requestId")))) activity("正在继续任务");
-            return;
+            if (requests.removeIf(q -> q.id.equals(params.opt("requestId")))) progress.activity("正在继续任务");
+            return true;
         }
         JSONObject turnData = params.optJSONObject("turn");
         String id = turnData == null ? str(params, "turnId") : str(turnData, "id");
-        if ("turn/started".equals(method)) { begin(id); return; }
+        if ("turn/started".equals(method)) { begin(id); return true; }
         if ("thread/tokenUsage/updated".equals(method) && turn.isEmpty()) {
             JSONObject counters = params.optJSONObject("tokenUsage");
             if (finished.isEmpty()) usage.snapshot(counters, model);
             else if (id.equals(finished) && usage.update(id, counters, false)) timeline.usage(id, usage.summary());
-            return;
+            return true;
         }
-        if (turn.isEmpty() || !turn.equals(id)) return;
-        String itemId = Timeline.key(turn, str(params, "itemId"));
+        if (turn.isEmpty() || !turn.equals(id)) return false;
+        boolean retrying = !progress.retry().isEmpty();
+        String label = switch (method) {
+            case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta" -> "正在思考";
+            case "modelProvider/authRecoveryStarted" -> "正在恢复登录会话";
+            case "modelProvider/authRecoveryCompleted" -> "已完成账号检查";
+            case "model/safetyBuffering/updated" -> params.optBoolean("showBufferingUi") ? "正在检查回复" : "等待模型响应";
+            case "item/autoApprovalReview/started" -> "正在审核操作";
+            case "hook/started" -> "正在运行项目钩子";
+            case "item/autoApprovalReview/completed", "hook/completed" -> "正在继续任务";
+            case "item/commandExecution/terminalInteraction" -> "正在操作终端";
+            case "item/mcpToolCall/progress" -> "正在调用工具";
+            case "item/fileChange/outputDelta" -> "正在修改文件";
+            case "turn/plan/updated" -> "正在更新计划";
+            default -> null;
+        };
+        if (label != null) {
+            boolean changed = progress.activity(label);
+            return retrying || visible && changed;
+        }
         switch (method) {
             case "item/started", "item/completed" -> {
                 JSONObject item = params.optJSONObject("item");
                 boolean done = "item/completed".equals(method);
                 if ("agentMessage".equals(str(item, "type")) && !str(item, "text").isBlank()) providerIssue = "";
                 String key = str(item, "id"), tool = Timeline.toolName(item);
-                if (done) activeTools.remove(key);
-                else if (!tool.isEmpty() && !key.isEmpty()) activeTools.put(key, tool);
-                activity(done ? "等待模型响应" : switch (str(item, "type")) {
+                progress.tool(key, tool, done);
+                progress.activity(done ? "等待模型响应" : switch (str(item, "type")) {
                     case "reasoning" -> "正在思考";
                     case "agentMessage" -> "正在回复";
                     case "plan" -> "正在制定计划";
@@ -1349,59 +1314,45 @@ final class ChatSession {
                 });
                 timeline.liveItem(turn, item, done);
             }
-            case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
-                    "item/reasoning/textDelta" -> activity("正在思考");
-            case "modelProvider/authRecoveryStarted" -> activity("正在恢复登录会话");
-            case "modelProvider/authRecoveryCompleted" -> activity("已完成账号检查");
-            case "model/safetyBuffering/updated" ->
-                    activity(params.optBoolean("showBufferingUi") ? "正在检查回复" : "等待模型响应");
-            case "item/autoApprovalReview/started" -> activity("正在审核操作");
-            case "hook/started" -> activity("正在运行项目钩子");
-            case "item/autoApprovalReview/completed", "hook/completed" -> activity("正在继续任务");
-            case "item/commandExecution/terminalInteraction" -> activity("正在操作终端");
             case "model/rerouted" -> usage.model(str(params, "toModel"));
             case "thread/tokenUsage/updated" -> {
                 JSONObject counters = params.optJSONObject("tokenUsage");
                 usage.update(id, counters, false);
                 JSONObject total = counters == null ? null : counters.optJSONObject("total");
-                long value = total == null ? -1 : total.optLong("outputTokens", -1);
-                if (value > outputTokens) {
-                    if (outputTokens >= 0) activity("收到模型输出统计");
-                    outputTokens = value;
-                }
+                progress.output(total == null ? -1 : total.optLong("outputTokens", -1));
             }
-            case "item/mcpToolCall/progress" -> activity("正在调用工具");
-            case "item/fileChange/outputDelta" -> activity("正在修改文件");
-            case "turn/plan/updated" -> activity("正在更新计划");
-            case "item/agentMessage/delta" -> {
-                activity("正在回复");
-                if (!str(params, "delta").isEmpty()) providerIssue = "";
-                timeline.delta(itemId, Timeline.Kind.ASSISTANT, str(params, "delta"));
-            }
-            case "item/plan/delta" -> {
-                activity("正在制定计划");
-                timeline.delta(itemId, Timeline.Kind.PLAN, str(params, "delta"));
-            }
-            case "item/commandExecution/outputDelta" -> {
-                activity("正在执行命令");
-                timeline.delta(itemId, Timeline.Kind.TOOL, str(params, "delta"));
+            case "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta" -> {
+                String delta = str(params, "delta");
+                Timeline.Kind kind = switch (method) {
+                    case "item/agentMessage/delta" -> Timeline.Kind.ASSISTANT;
+                    case "item/plan/delta" -> Timeline.Kind.PLAN;
+                    default -> Timeline.Kind.TOOL;
+                };
+                if (kind == Timeline.Kind.ASSISTANT && !delta.isEmpty()) providerIssue = "";
+                boolean changed = progress.activity(kind == Timeline.Kind.ASSISTANT ? "正在回复"
+                        : kind == Timeline.Kind.PLAN ? "正在制定计划" : "正在执行命令");
+                boolean appended = timeline.delta(Timeline.key(turn, str(params, "itemId")), kind, delta);
+                return retrying || visible && (changed || appended);
             }
             case "item/fileChange/patchUpdated" -> {
-                activity("正在修改文件");
+                progress.activity("正在修改文件");
+                String itemId = Timeline.key(turn, str(params, "itemId"));
                 timeline.patch(itemId, array(params, "changes"), false, "");
                 requests.replaceAll(q -> q.updatedPatch(str(params, "itemId"), timeline.patchFor(itemId)));
             }
             case "error" -> {
                 providerIssue = failureReason(params.optJSONObject("error"));
                 if (params.optBoolean("willRetry")) {
-                    showRetry(str(params.optJSONObject("error"), "message"), true);
+                    progress.retry(str(params.optJSONObject("error"), "message"), true, providerIssue);
                 } else {
-                    activity("正在同步任务状态");
+                    progress.activity("正在同步任务状态");
                     message = (providerIssue.isEmpty() ? "" : providerIssue + " · ") + description(params.optJSONObject("error"));
-                    nextProbe = now.getAsLong() + 1500;
+                    progress.probeSoon(1500);
                 }
             }
             case "turn/completed" -> complete(turnData);
+            default -> { return false; }
         }
+        return true;
     }
 }

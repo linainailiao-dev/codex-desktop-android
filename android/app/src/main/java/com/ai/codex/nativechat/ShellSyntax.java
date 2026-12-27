@@ -1,5 +1,9 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ViewerSource;
+import com.ai.codex.nativechat.files.ViewerSyntax;
+import com.ai.codex.nativechat.timeline.Timeline;
+
 import static io.github.rosemoe.sora.widget.schemes.EditorColorScheme.*;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;

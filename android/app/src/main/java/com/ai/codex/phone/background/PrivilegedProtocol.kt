@@ -148,6 +148,8 @@ object Proto {
 
     /** 自动恢复无障碍: grants [APP_PACKAGE] WRITE_SECURE_SETTINGS in [USER]; nothing else is grantable. */
     const val OP_GRANT_SECURE_SETTINGS = "grantSecureSettings"
+    // Only accepted on a local root pipe. The service owns the main display for one gesture.
+    const val OP_LIVE_SCREEN = "native.liveScreen.v1"
     const val USER = "user"
     const val APP_PACKAGE = com.ai.codex.BuildConfig.APPLICATION_ID
 

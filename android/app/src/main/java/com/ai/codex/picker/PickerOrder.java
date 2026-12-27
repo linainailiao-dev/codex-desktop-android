@@ -11,21 +11,34 @@ record PickerOrder(Key key,boolean reverse){
         final String label;Key(String label){this.label=label;}
     }
     static final PickerOrder DEFAULT=new PickerOrder(Key.NAME,false);
-    Comparator<PickerTree.Entry> comparator(){
-        Collator names=Collator.getInstance();
-        return (a,b)->{
-            if(a.folder()!=b.folder())return a.folder()?-1:1;
-            String an=a.file().getName(),bn=b.file().getName();
-            int n=switch(key){
-                case SIZE -> a.folder()?0:Long.compare(a.bytes(),b.bytes());
-                case DATE -> Long.compare(a.modified(),b.modified());
-                case TYPE -> a.folder()?0:extension(an).compareTo(extension(bn));
-                default -> 0;
+    private record Named(PickerTree.Entry entry, String name, String type) {}
+
+    /** File.getName() can allocate a substring. Extract it once per entry, not per comparison. */
+    void sort(List<PickerTree.Entry> entries) {
+        if (entries.size() < 2) return;
+        Collator collator = Collator.getInstance();
+        Named[] rows = new Named[entries.size()];
+        for (int i = 0; i < rows.length; i++) {
+            var entry = entries.get(i);
+            String name = entry.file().getName();
+            String type = key == Key.TYPE && !entry.folder() ? extension(name) : "";
+            rows[i] = new Named(entry, name, type);
+        }
+        Arrays.sort(rows, (a, b) -> {
+            if (a.entry.folder() != b.entry.folder()) return a.entry.folder() ? -1 : 1;
+            int order = switch (key) {
+                case SIZE -> a.entry.folder() ? 0 : Long.compare(a.entry.bytes(), b.entry.bytes());
+                case DATE -> Long.compare(a.entry.modified(), b.entry.modified());
+                case TYPE -> a.type.compareTo(b.type);
+                case NAME -> 0;
             };
-            if(n==0)n=names.compare(an,bn);if(n==0)n=an.compareTo(bn);
-            return reverse?-Integer.signum(n):Integer.signum(n);
-        };
+            if (order == 0) order = collator.compare(a.name, b.name);
+            if (order == 0) order = a.name.compareTo(b.name);
+            return reverse ? -Integer.signum(order) : Integer.signum(order);
+        });
+        for (int i = 0; i < rows.length; ++i) entries.set(i, rows[i].entry);
     }
+
     private static String extension(String s){
         int dot=s.lastIndexOf('.');return dot<=0?"":s.substring(dot+1).toLowerCase(Locale.ROOT);
     }

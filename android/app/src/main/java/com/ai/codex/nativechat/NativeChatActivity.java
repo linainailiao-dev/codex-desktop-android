@@ -1,5 +1,10 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.provider.ProviderDiscovery;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -52,6 +57,7 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
             if (!(binder instanceof NativeChatService.Local local)) { onServiceDisconnected(name); return; }
             service = local.service();
             service.attach(NativeChatActivity.this);
+            service.visible(NativeChatActivity.this, !stopped);
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
@@ -115,6 +121,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
 
     @Override protected void onStart() {
         super.onStart();
+        if (service != null) service.visible(this, true);
+        if (preferences != null) preferences.phone.hostVisible(true);
         if (stopped) {
             stopped = false;
             render(state, failure, closing);
@@ -126,6 +134,8 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         screen.closeModelPicker();
         screen.backgrounded();
         stopped = true;
+        if (service != null) service.visible(this, false);
+        if (preferences != null) preferences.phone.hostVisible(false);
         super.onStop();
     }
 
@@ -147,9 +157,18 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         visible = attached && focus;
+        if (screen != null) screen.predictions.focus(focus && !stopped && !closing);
     }
 
+    boolean sharingPanelFocused() {
+        return resumed && !closing && preferences != null && preferences.phone.focused();
+    }
+
+    boolean predictionsEnabled() { return screen.predictions.enabled(); }
+    void predictionsEnabled(boolean on) { screen.predictions.enabled(on); }
+
     @Override protected void onPause() {
+        if (preferences != null) preferences.phone.backgrounded();
         resumed = false;
         updateHost();
         super.onPause();
@@ -186,6 +205,7 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         threadActions.close();
         quotaDialog.close();
         screen.closeModelPicker();
+        screen.predictions.focus(false);
         screen.workbench.release();
         screen.sidebar.release();
         providers.close();
@@ -200,6 +220,14 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
 
     @Override public void render(ChatSession.State next, String error, boolean exiting) {
         if (isFinishing() || isDestroyed()) return;
+        if (exiting) SkydiveService.control("exit");
+        else if (next != null) {
+            if (state != null && state.account().loaded() && next.account().loaded()
+                    && (!next.account().email().equals(state.account().email()) ||
+                    !next.account().type().equals(state.account().type()) ||
+                    !next.account().workspace().equals(state.account().workspace()))) SkydiveService.control("account");
+            SkydiveService.profileChanged(next.profiles().active().id());
+        }
         state = next;
         closing = exiting;
         failure = error;
@@ -559,8 +587,18 @@ public final class NativeChatActivity extends Activity implements NativeChatServ
         }
     }
 
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == SkydivePanel.MICROPHONE && preferences != null)
+            preferences.phone.microphoneResult(results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SkydivePanel.PROJECTION) {
+            if (preferences != null) preferences.phone.projection(result, data);
+            return;
+        }
         if (request == ACCOUNT_JSON) {
             var reply = jsonResult;
             jsonResult = null;

@@ -1,6 +1,11 @@
 package com.ai.codex.nativechat;
 
-import static com.ai.codex.nativechat.ProviderProfiles.*;
+import com.ai.codex.nativechat.provider.ProviderDiscovery;
+import com.ai.codex.nativechat.provider.ProviderJson;
+import com.ai.codex.nativechat.provider.ProviderProfiles;
+import com.ai.codex.nativechat.provider.ProviderSecrets;
+
+import static com.ai.codex.nativechat.provider.ProviderProfiles.*;
 
 import android.app.Dialog;
 import android.content.ClipboardManager;

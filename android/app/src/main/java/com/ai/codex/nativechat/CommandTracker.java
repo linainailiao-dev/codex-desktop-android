@@ -1,5 +1,11 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.files.CommandFiles;
+import com.ai.codex.nativechat.files.ViewerSource;
+import com.ai.codex.nativechat.timeline.Timeline;
+import com.ai.codex.nativechat.transport.Protocol;
+
 import android.content.Context;
 import android.os.FileObserver;
 import android.os.SystemClock;

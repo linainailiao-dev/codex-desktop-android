@@ -1,5 +1,9 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.files.ChatFiles;
+import com.ai.codex.nativechat.files.ChatImage;
+import com.ai.codex.nativechat.files.ViewerSource;
+
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;

@@ -23,6 +23,7 @@ REQUIRED = (
     "tools/termux/cli_bridge.py",
     "tools/termux/linker_compat.c",
     "android/app/src/main/java/com/ai/codex/termux/TermuxRuntime.java",
+    "android/app/src/main/java/com/ai/codex/termux/RuntimeIdentity.java",
     "android/app/src/main/java/com/ai/codex/termux/SharedGitEnvironment.java",
     "android/app/src/main/java/com/ai/codex/termux/TermuxCliBridge.java",
     "android/app/src/main/AndroidManifest.xml",
@@ -34,6 +35,7 @@ REQUIRED = (
     "android/app/src/main/res/drawable/ic_chat_sidebar.xml",
     "android/app/src/main/res/drawable/ic_chat_agents.xml",
     "android/app/src/main/res/drawable/ic_source_file.xml",
+    "android/app/src/main/res/drawable/ic_chat_prediction.xml",
     "android/app/src/main/assets/licenses/sora-editor-0.24.4.txt",
     "android/app/src/main/res/drawable/ic_workbench_expand.xml",
     "android/app/src/main/res/drawable/ic_workbench_restore.xml",
@@ -92,20 +94,25 @@ def main():
 
     for relative in REQUIRED:
         require(relative)
-    for name in ("AppServer", "Protocol", "Timeline", "ChatSession", "UserRequest", "NativeEngine",
-                 "Workbench", "TerminalPanel", "TerminalSessions", "BrowserPanel", "FilePanel", "ProjectBrowser", "ViewerSource", "ViewerSyntax",
+    for name in ("transport/AppServer", "transport/EventLines", "transport/Protocol", "timeline/Timeline", "timeline/TimelineProjection", "timeline/MessageProjection", "collections/VersionedList", "session/TurnProgress", "ChatSession", "UserRequest", "NativeEngine",
+                 "Workbench", "WorkbenchPanels", "TerminalPanel", "TerminalSessions", "BrowserPanel", "FilePanel", "ProjectBrowser", "files/ViewerSource", "files/ViewerSyntax",
                  "ChatSidebar", "AgentPanel", "AgentThreads", "SidebarRows", "SidebarSelection", "ProjectCatalog", "ChatSettings", "SettingsSheet", "SettingsLayout", "CodexAccount", "ChatAccess",
+                 "SkydivePanel", "skydive/SkydiveEffort", "skydive/SkydiveOptions", "SkydivePermissions", "SkydiveService", "skydive/SkydivePeer", "skydive/FrameLuma", "skydive/SkydiveLink", "skydive/SkydiveCommands",
                  "NativeChatService", "NativeChatActivity", "ChatScreen", "ChatStyle", "ChatDialogs", "MessageList",
-                 "NetworkNotice", "ChatImage", "ChatImageStrip", "ViewedImages", "CommandSummary",
-                 "ShellPanel", "ShellSyntax", "CommandFiles", "CommandTracker", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
-                 "ThreadHistory", "ThreadActions", "ChatWorkspace", "ChatFiles", "ChatFileCards",
-                 "BpsGrant", "BpsEditor", "BpsClient", "BpsRequest", "BpsStream", "BpsBridge", "BpsTools",
-                 "ProviderProfiles", "ProviderStore", "ProviderRuntime", "ProviderEditor", "ProviderSecrets",
-                 "ProviderScreen", "ProviderPage", "ProviderHttp", "ProviderImport", "ProviderJson", "Sub2Usage", "ProviderDiscovery", "ProviderModelPicker", "ProviderModelForm",
-                 "TokenUsage", "UsageHistory", "UsageStore", "UsageChart", "UsagePage", "ContextRing",
-                 "PluginCatalog", "PluginPage", "SettingsTabs", "MeterBar", "ModelSelectionStore"):
+                 "NetworkNotice", "files/ChatImage", "ChatImageStrip", "files/ViewedImages", "timeline/CommandSummary",
+                 "ShellPanel", "ShellSyntax", "files/CommandFiles", "CommandTracker", "ComposerPrediction", "ComposerHint", "ChatTextActions", "ChatMarkdown", "EffortSlider", "ModelPicker", "AccountQuota", "QuotaDialog",
+                 "ThreadHistory", "ThreadActions", "ChatWorkspace", "files/ChatFiles", "ChatFileCards",
+                 "provider/BpsGrant", "BpsEditor", "provider/BpsClient", "provider/BpsRequest", "provider/BpsStream", "provider/BpsBridge", "provider/BpsTools",
+                 "provider/ProviderProfiles", "provider/Model", "provider/ModelSelections", "provider/ProviderStore", "provider/ProviderRuntime", "ProviderEditor", "provider/ProviderSecrets",
+                 "ProviderScreen", "ProviderPage", "provider/ProviderHttp", "ProviderImport", "provider/ProviderJson", "usage/Sub2Usage", "provider/ProviderDiscovery", "ProviderModelPicker", "ProviderModelForm",
+                 "usage/TokenUsage", "usage/UsageHistory", "usage/UsageImport", "usage/RolloutEvent", "usage/UsageStore", "UsageChart", "UsagePage", "ContextRing",
+                 "PluginCatalog", "PluginPage", "SettingsTabs", "MeterBar", "provider/ModelSelectionStore"):
         require(f"android/app/src/main/java/com/ai/codex/nativechat/{name}.java")
+    require("android/app/src/main/java/com/ai/codex/scheduling/DeadlineAlarm.java")
     require("android/app/src/main/java/com/ai/codex/CodexChatFileProvider.java")
+    for name in ("a11y/SkydiveBar", "a11y/SkydiveAppTarget", "a11y/SkydiveDevice", "a11y/SkydiveGuard", "a11y/SkydiveTouch", "background/SkydiveRoot"):
+        require(f"android/app/src/main/java/com/ai/codex/phone/{name}.kt")
+    require("android/app/src/main/assets/licenses/webrtc-150.7871.04.txt")
 
     app = (ROOT / "android/app/build.gradle").read_text(encoding="utf-8")
     app_id = re.search(r"^\s*applicationId\s+'([^']+)'", app, re.MULTILINE)
@@ -146,6 +153,10 @@ def main():
         service = manifest.find(f"application/service[@{a}name='.nativechat.NativeChatService']")
         if service is None or service.get(a + "exported") != "false":
             errors.append("Expected a private native chat service")
+        share = manifest.find(f"application/service[@{a}name='.nativechat.SkydiveService']")
+        if (share is None or share.get(a + "exported") != "false" or share.get(a + "stopWithTask") != "true"
+                or set(share.get(a + "foregroundServiceType", "").split("|")) != {"mediaProjection", "microphone"}):
+            errors.append("Expected a private, task-bound Skydive screen and microphone service")
         for activity in ("SystemPickerActivity", "NativePickerActivity"):
             picker = manifest.find(f"application/activity[@{a}name='.picker.{activity}']")
             if picker is None or picker.get(a + "exported") != "false":

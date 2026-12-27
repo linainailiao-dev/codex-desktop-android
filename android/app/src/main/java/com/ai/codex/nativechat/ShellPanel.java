@@ -1,5 +1,8 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.timeline.CommandSummary;
+import com.ai.codex.nativechat.timeline.Timeline;
+
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.MotionEvent;

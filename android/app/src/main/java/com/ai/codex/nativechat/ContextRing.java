@@ -1,5 +1,7 @@
 package com.ai.codex.nativechat;
 
+import com.ai.codex.nativechat.usage.TokenUsage;
+
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -41,7 +43,7 @@ final class ContextRing extends View {
         int room = ui.dp(large ? 62 : 21);
         if (width > room) text.setTextSize(text.getTextSize() * room / width);
         setContentDescription((next.known() ? "上下文已用 " + label : "暂无上下文占比")
-                + (large ? "" : "，查看上下文详情与账号剩余额度"));
+                + (large ? "" : "，查看上下文详情、缓存命中率与账号剩余额度"));
         invalidate();
     }
 

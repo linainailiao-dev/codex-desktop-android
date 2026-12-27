@@ -282,9 +282,9 @@ final class ChatSidebar {
             open();
         }
         if (item != null && !item.pinned()) {
-            for (var row : SidebarRows.page(state, "", expanded).matching()) {
-                if (row.thread().id().equals(item.id()) && row.project() != null) expanded.add(row.project().id());
-            }
+            var project = item.projectId().isEmpty()
+                    ? state.projects().forRoot(item.cwd()) : state.projects().find(item.projectId());
+            if (project != null) expanded.add(project.id());
         }
         selection.start(item == null ? List.of() : List.of(item.id()), false);
         selectionChanged();
@@ -472,15 +472,7 @@ final class ChatSidebar {
             boolean active = item.id().equals(state.projectId());
             boolean filtering = !search.getText().toString().isBlank();
             boolean showing = filtering ? !collapsedMatches.contains(item.id()) : expanded.contains(item.id());
-            boolean running = false;
-            if (!showing) for (var chat : state.history()) {
-                var task = state.tasks().get(chat.id());
-                if (chat.pinned() || task == null || !task.active()) continue;
-                if (chat.projectId().isEmpty() ? item.roots().contains(chat.cwd()) : item.id().equals(chat.projectId())) {
-                    running = true;
-                    break;
-                }
-            }
+            boolean running = !showing && page != null && page.runningProjects().contains(item.id());
             row.setBackground(ui.ripple(0, 12));
             ImageButton arrow = (ImageButton) row.getChildAt(0);
             arrow.setRotation(showing ? 0 : -90);

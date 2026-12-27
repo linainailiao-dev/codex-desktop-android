@@ -27,6 +27,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.server.calls.append(request)
         last = next(item for item in reversed(request['input']) if item.get('role') == 'user')
         stop = 'INTERRUPT_FIXTURE' in str(last)
+        switch = 'MODE_SWITCH_FIXTURE' in str(last)
         approval = 'APPROVAL_FIXTURE' in str(last)
         write = 'WRITE_FIXTURE' in str(last)
         self.send_response(200)
@@ -43,10 +44,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         message = dict(type='message', id='msg_fixture', role='assistant', status='in_progress', content=[])
         part = dict(type='output_text', text='', annotations=[])
         event('response.created', response=response)
-        call_id = 'probe_write' if write else 'probe_approval'
-        if (approval or write) and not any(i.get('call_id') == call_id and i.get('type') == 'function_call_output'
+        call_id = 'probe_write' if write else 'probe_switch' if switch else 'probe_approval'
+        if (approval or write or switch) and not any(i.get('call_id') == call_id and i.get('type') == 'function_call_output'
                                          for i in request['input']):
             command = "printf 'native-codex-ok' > '原生测试.txt'" if write else 'printf approval_fixture'
+            if switch:
+                command = 'printf switch_fixture'
             args = dict(cmd=command, sandbox_permissions='require_escalated',
                         justification='Local confirmation test')
             call = dict(type='function_call', name='exec_command', namespace='functions',
@@ -56,6 +59,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             response.update(status='completed', output=[call])
             event('response.completed', response=response)
             return
+        if switch:
+            # A decline can reach the local model before turn/interrupt. Keep that request open.
+            self.server.declined_before_stop += 1
+            stop = True
         event('response.output_item.added', output_index=0, item=message)
         location = dict(item_id=message['id'], output_index=0, content_index=0)
         event('response.content_part.added', part=part, **location)
@@ -100,12 +107,13 @@ wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
 ''', encoding='utf-8')
-        sources = [JAVA/(n + '.java') for n in ('AppServer', 'Protocol', 'Timeline', 'ChatImage', 'ChatSession', 'UserRequest',
-                                               'ProjectCatalog', 'ChatSettings', 'CodexAccount', 'ChatAccess', 'ThreadHistory', 'AccountQuota', 'Sub2Usage',
-                                               'ChatWorkspace', 'ChatFiles', 'ProviderProfiles', 'TokenUsage')]
+        sources = [JAVA/(n + '.java') for n in ('transport/AppServer', 'transport/Protocol', 'timeline/Timeline', 'timeline/TimelineProjection', 'collections/VersionedList', 'session/TurnProgress', 'files/ChatImage', 'ChatSession', 'UserRequest',
+                                               'ProjectCatalog', 'ChatSettings', 'CodexAccount', 'ChatAccess', 'ThreadHistory', 'AccountQuota', 'usage/Sub2Usage',
+                                               'ChatWorkspace', 'files/ChatFiles', 'provider/ProviderProfiles', 'provider/Model', 'provider/ModelSelections', 'usage/TokenUsage', 'ComposerPrediction')]
         subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', args.json.resolve(), '-d', root,
                         *sources, HERE/'NativeChatProbe.java'], check=True)
         server.calls = []
+        server.declined_before_stop = 0
         server.done = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -116,7 +124,8 @@ supports_websockets = false
             server.done.set()
             server.shutdown()
         assert (root/'project/原生测试.txt').read_bytes() == b'native-codex-ok'
-        assert len(server.calls) == 6
+        assert server.declined_before_stop in (0, 1)
+        assert len(server.calls) == 8 + server.declined_before_stop, len(server.calls)
         for call in server.calls:
             developer = [m for m in call['input'] if m.get('role') == 'developer']
             assert 'codex_android_termux_environment' in str(developer)
